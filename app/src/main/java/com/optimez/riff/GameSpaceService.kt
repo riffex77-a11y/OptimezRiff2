@@ -349,95 +349,94 @@ class GameSpaceService : Service() {
         try { wm.updateViewLayout(v, lp) } catch (e: Throwable) {}
     }
 
-    // ================= Bubble (garis tepi ROG) =================
-    private fun bubbleW(open: Boolean) = if (open) dp(44) else dp(14)
-
+    // ================= Bottom swipe handle (ROG-style) =================
+    // Handle ditempatkan di tengah bawah agar tidak bertabrakan dengan gesture navigation.
     private fun addBubble() {
         if (bubble != null) return
-        val dm = resources.displayMetrics
-        val left = Store.int(this, "bs", 1) == 0
-        val h = dp(64)
-        val tab = EdgeTab(this, !left)
+        val handle = TextView(this).apply {
+            text = "⌃   GAME SPACE   ⌃"
+            textSize = 9f
+            letterSpacing = 0.16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(dp(18), dp(7), dp(18), dp(7))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#EE17171D"), Color.parseColor("#EE380D16"), Color.parseColor("#EE17171D"))
+            ).apply {
+                cornerRadii = floatArrayOf(dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat(), dp(18).toFloat())
+                setStroke(dp(1), RED)
+            }
+        }
         val lp = WindowManager.LayoutParams(
-            bubbleW(false), h, otype(),
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, otype(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
-        )
-        lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = if (left) 0 else dm.widthPixels - lp.width
-        lp.y = Store.int(this, "by", dm.heightPixels / 3).coerceIn(0, maxOf(0, dm.heightPixels - h))
-
-        val slop = ViewConfiguration.get(this).scaledTouchSlop
-        var sx = 0f; var sy = 0f; var oy = 0; var moved = false
-        tab.setOnTouchListener { _, e ->
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(12)
+        }
+        var downY = 0f
+        var downX = 0f
+        var opened = false
+        handle.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     ui.removeCallbacks(fadeTask)
-                    bubbleExpand(true)
-                    sx = e.rawX; sy = e.rawY; oy = lp.y; moved = false
+                    downY = e.rawY
+                    downX = e.rawX
+                    opened = false
+                    v.animate().alpha(1f).setDuration(80).start()
+                    true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - sx; val dy = e.rawY - sy
-                    if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) moved = true
-                    if (moved) {
-                        lp.y = (oy + dy).toInt().coerceIn(0, maxOf(0, dm.heightPixels - h))
-                        try { wm.updateViewLayout(tab, lp) } catch (ex: Throwable) {}
+                    val dy = e.rawY - downY
+                    if (!opened && dy < -dp(18)) {
+                        opened = true
+                        showPanel()
                     }
+                    true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (moved) snap(e.rawX) else showPanel()
-                    ui.postDelayed(fadeTask, 2500)
+                    val dy = e.rawY - downY
+                    val dx = e.rawX - downX
+                    if (!opened && kotlin.math.abs(dy) < dp(12) && kotlin.math.abs(dx) < dp(24)) showPanel()
+                    ui.postDelayed(fadeTask, 3000)
+                    true
                 }
-                MotionEvent.ACTION_CANCEL -> ui.postDelayed(fadeTask, 2500)
+                MotionEvent.ACTION_CANCEL -> {
+                    ui.postDelayed(fadeTask, 3000)
+                    true
+                }
+                else -> true
             }
-            true
         }
         try {
-            wm.addView(tab, lp)
-            bubble = tab
+            wm.addView(handle, lp)
+            bubble = handle
             bubbleLp = lp
         } catch (e: Throwable) {
             bubble = null
             bubbleLp = null
-            notif("Bubble gagal ditampilkan: ${e.message ?: "izin overlay / sistem"}")
+            notif("Handle Game Space gagal ditampilkan: ${e.message ?: "izin overlay / sistem"}")
             return
         }
         applyAwake()
-        ui.postDelayed(fadeTask, 3000)
+        ui.postDelayed(fadeTask, 4000)
     }
 
+    // Handle bawah tidak perlu animasi melebar atau snap ke sisi layar.
     private fun bubbleExpand(open: Boolean) {
-        val lp = bubbleLp ?: return
-        val v = bubble ?: return
-        val dm = resources.displayMetrics
-        val left = Store.int(this, "bs", 1) == 0
-        barAnim?.cancel()
-        val a = ValueAnimator.ofInt(lp.width, bubbleW(open))
-        a.duration = 140
-        a.addUpdateListener {
-            lp.width = it.animatedValue as Int
-            lp.x = if (left) 0 else dm.widthPixels - lp.width
-            try { wm.updateViewLayout(v, lp) } catch (e: Throwable) {}
-        }
-        barAnim = a
-        a.start()
+        bubble?.animate()?.alpha(if (open) 1f else 0.55f)?.setDuration(120)?.start()
     }
 
     private fun snap(rawX: Float? = null) {
+        // Posisi handle selalu di tengah bawah agar terpisah dari area navigasi gestur.
         val lp = bubbleLp ?: return
         val v = bubble ?: return
-        val dm = resources.displayMetrics
-        val wasLeft = Store.int(this, "bs", 1) == 0
-        val left = if (rawX != null) rawX < dm.widthPixels / 2f else wasLeft
-        lp.y = lp.y.coerceIn(0, maxOf(0, dm.heightPixels - lp.height))
-        Store.setInt(this, "by", lp.y)
-        if (left != wasLeft) {
-            Store.setInt(this, "bs", if (left) 0 else 1)
-            removeBubble()
-            addBubble()
-            return
-        }
-        lp.x = if (left) 0 else dm.widthPixels - lp.width
+        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        lp.x = 0
+        lp.y = dp(12)
         try { wm.updateViewLayout(v, lp) } catch (e: Throwable) {}
     }
 
@@ -595,9 +594,29 @@ class GameSpaceService : Service() {
             t.background = rr(Color.parseColor("#AA000000"), 0, 10)
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, otype(),
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT
-            ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(6) }
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                x = Store.int(this@GameSpaceService, "hud_x", 0)
+                y = Store.int(this@GameSpaceService, "hud_y", dp(6))
+            }
+            var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
+            t.setOnTouchListener { view, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y; true }
+                    MotionEvent.ACTION_MOVE -> {
+                        lp.x = ox + (e.rawX - sx).toInt()
+                        lp.y = (oy + (e.rawY - sy).toInt()).coerceAtLeast(0)
+                        try { wm.updateViewLayout(view, lp) } catch (_: Throwable) {}
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        Store.setInt(this, "hud_x", lp.x); Store.setInt(this, "hud_y", lp.y); true
+                    }
+                    else -> true
+                }
+            }
             wm.addView(t, lp)
             hud = t
         }
