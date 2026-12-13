@@ -46,10 +46,16 @@ import kotlin.concurrent.thread
 
 class GameSpaceService : Service() {
 
-    private val RED = Color.parseColor("#FF3B3B")
-    private val DIM = Color.parseColor("#8B8B98")
-    private val LINE = Color.parseColor("#2A2A34")
-    private val TILE = Color.parseColor("#1A1A24")
+    private val RED: Int
+        get() = when (Store.int(this, "accent", 0)) {
+            1 -> Color.parseColor("#4B91F1")
+            2 -> Color.parseColor("#35B887")
+            3 -> Color.parseColor("#A47AF5")
+            else -> Color.parseColor("#E0444E")
+        }
+    private val DIM = Color.parseColor("#96999F")
+    private val LINE = Color.parseColor("#30343A")
+    private val TILE = Color.parseColor("#22252A")
 
     private lateinit var wm: WindowManager
     private val ui = Handler(Looper.getMainLooper())
@@ -932,7 +938,7 @@ class GameSpaceService : Service() {
         body.addView(grid(listOf(dndT, popT, callT, gestT, awakeT, crossT, filT, hudT), cols))
 
         // ---- Alat ----
-        val boostT = Tile("⚡", "BOOST RAM") boost@{ t ->
+        val boostT = Tile("↯", "BOOST RAM") boost@{ t ->
             if (needSh()) return@boost
             t.text("...")
             thread {

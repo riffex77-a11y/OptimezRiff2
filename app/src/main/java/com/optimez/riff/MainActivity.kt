@@ -40,13 +40,13 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
-    private val BG = Color.parseColor("#0A0A0F")
-    private val CARD = Color.parseColor("#13131A")
-    private val TILE = Color.parseColor("#1A1A24")
-    private val LINE = Color.parseColor("#26262F")
-    private val RED = Color.parseColor("#FF3B3B")
-    private val DIM = Color.parseColor("#8B8B98")
-    private val SOFT = Color.parseColor("#B8B8C4")
+    private val BG = Color.parseColor("#111214")
+    private val CARD = Color.parseColor("#191B1F")
+    private val TILE = Color.parseColor("#22252A")
+    private val LINE = Color.parseColor("#30343A")
+    private var RED = Color.parseColor("#E0444E")
+    private val DIM = Color.parseColor("#96999F")
+    private val SOFT = Color.parseColor("#C4C5C7")
     private val GREEN = Color.parseColor("#3DDC97")
     private val AMBER = Color.parseColor("#FFA93B")
 
@@ -93,6 +93,10 @@ class MainActivity : Activity() {
     private lateinit var termIn: EditText
     private lateinit var termOut: TextView
     private lateinit var termScroll: ScrollView
+
+    // v6 personalization
+    private lateinit var accentInfo: TextView
+    private lateinit var motionSw: Switch
 
     private val pages = ArrayList<View>()
     private val tabIcons = ArrayList<TextView>()
@@ -150,7 +154,11 @@ class MainActivity : Activity() {
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = rr(CARD, LINE, 18)
+        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#1C1F24"), CARD)).apply {
+            cornerRadius = dp(18).toFloat()
+            setStroke(dp(1), LINE)
+        }
     }
 
     private fun divider() = View(this).apply { setBackgroundColor(LINE) }
@@ -239,13 +247,15 @@ class MainActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Shizuku.addRequestPermissionResultListener(permListener)
+        RED = accentColor(Store.int(this, "accent", 0))
         window.statusBarColor = BG
         window.navigationBarColor = BG
         selGames.addAll(Store.games(this))
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(BG)
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#15171B"), BG))
             fitsSystemWindows = true
         }
 
@@ -282,6 +292,7 @@ class MainActivity : Activity() {
         pages.add(buildGamePage())
         pages.add(buildRecordPage())
         pages.add(buildTerminalPage())
+        pages.add(buildSettingsPage())
         pages.forEach { content.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         root.addView(content, lp(-1, 0, 1f))
 
@@ -291,7 +302,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(BG)
         }
-        val navs = listOf("⚡" to "BOOST", "🎮" to "GAME", "⏺" to "REKAM", ">_" to "TERMINAL")
+        val navs = listOf("⌁" to "BOOST", "▣" to "GAME", "◉" to "REKAM", ">_" to "TERMINAL", "⚙" to "SETELAN")
         navs.forEachIndexed { i, n ->
             val col = LinearLayout(this)
             col.orientation = LinearLayout.VERTICAL
@@ -316,12 +327,22 @@ class MainActivity : Activity() {
     }
 
     private fun selectTab(i: Int) {
-        pages.forEachIndexed { k, p -> p.visibility = if (k == i) View.VISIBLE else View.GONE }
+        pages.forEachIndexed { k, p ->
+            if (k == i) {
+                p.visibility = View.VISIBLE
+                if (Store.bool(this, "motion", true)) {
+                    p.alpha = 0f
+                    p.translationY = dp(8).toFloat()
+                    p.animate().alpha(1f).translationY(0f).setDuration(190).start()
+                }
+            } else p.visibility = View.GONE
+        }
         tabLabels.forEachIndexed { k, t -> t.setTextColor(if (k == i) Color.WHITE else DIM) }
         tabIcons.forEachIndexed { k, t -> t.setTextColor(if (k == i) RED else DIM) }
         tabBars.forEachIndexed { k, b -> b.background = if (k == i) rr(RED, 0, 2) else null }
         if (i == 2) refreshRec()
         if (i == 1) refreshPerms()
+        if (i == 4 && ::motionSw.isInitialized) motionSw.isChecked = Store.bool(this, "motion", true)
     }
 
     // ================= PAGE: BOOST =================
@@ -437,7 +458,7 @@ class MainActivity : Activity() {
 
         val main = card()
         gsSw = styledSwitch().apply { setOnClickListener { toggleGs(isChecked) } }
-        main.addView(switchRow("🎮", "Aktifkan Game Space", "Siaga di latar, muncul saat game dibuka", gsSw))
+        main.addView(switchRow("▣", "Aktifkan Game Space", "Siaga di latar, muncul saat game dibuka", gsSw))
         body.addView(main, lp(-1, -2))
 
         // ----- Izin -----
@@ -477,15 +498,15 @@ class MainActivity : Activity() {
         gAwakeSw = styledSwitch().apply { setOnClickListener { Store.setBool(this@MainActivity, "g_awake", isChecked) } }
         gHudSw = styledSwitch().apply { setOnClickListener { Store.setBool(this@MainActivity, "g_hud", isChecked) } }
         gCrossSw = styledSwitch().apply { setOnClickListener { Store.setBool(this@MainActivity, "cross", isChecked) } }
-        oc.addView(switchRow("⚡", "Auto-boost", "Bersihkan RAM + mode performa saat game dibuka", gAutoSw))
+        oc.addView(switchRow("↯", "Auto-boost", "Bersihkan RAM + mode performa saat game dibuka", gAutoSw))
         oc.addView(divider(), lp(-1, dp(1)))
-        oc.addView(switchRow("💬", "Blokir notifikasi pop-up", "Tidak ada banner selama bermain", gHeadsSw))
+        oc.addView(switchRow("▤", "Blokir notifikasi pop-up", "Tidak ada banner selama bermain", gHeadsSw))
         oc.addView(divider(), lp(-1, dp(1)))
-        oc.addView(switchRow("🔕", "Jangan ganggu", "Senyapkan panggilan & pesan", gDndSw))
+        oc.addView(switchRow("⊖", "Jangan ganggu", "Senyapkan panggilan & pesan", gDndSw))
         oc.addView(divider(), lp(-1, dp(1)))
-        oc.addView(switchRow("💡", "Layar tetap menyala", "Tidak mati otomatis saat bermain", gAwakeSw))
+        oc.addView(switchRow("◉", "Layar tetap menyala", "Tidak mati otomatis saat bermain", gAwakeSw))
         oc.addView(divider(), lp(-1, dp(1)))
-        oc.addView(switchRow("📊", "HUD monitor", "RAM, suhu, ping, Hz di atas layar", gHudSw))
+        oc.addView(switchRow("▥", "HUD monitor", "RAM, suhu, ping, Hz di atas layar", gHudSw))
         oc.addView(divider(), lp(-1, dp(1)))
         oc.addView(switchRow("✛", "Crosshair", "Titik bidik di tengah layar", gCrossSw))
         body.addView(oc, lp(-1, -2))
@@ -544,10 +565,12 @@ class MainActivity : Activity() {
             if (list.isEmpty()) return
             listHolder.addView(sectionHead(title).apply { setPadding(dp(4), dp(12), 0, dp(8)) })
             val c = card()
-            list.forEachIndexed { n, iv ->
-                if (n > 0) c.addView(divider(), lp(-1, dp(1)))
+            list.forEach { iv ->
                 val row = gameRow(iv.value, icons[iv.index])
-                c.addView(row)
+                c.addView(row, lp(-1, -2).apply {
+                    topMargin = dp(5); bottomMargin = dp(5)
+                    leftMargin = dp(6); rightMargin = dp(6)
+                })
                 rowViews.add(Pair(iv.value, row))
             }
             listHolder.addView(c, lp(-1, -2))
@@ -561,10 +584,11 @@ class MainActivity : Activity() {
         val r = LinearLayout(this)
         r.orientation = LinearLayout.HORIZONTAL
         r.gravity = Gravity.CENTER_VERTICAL
-        r.setPadding(dp(14), dp(10), dp(14), dp(10))
+        r.setPadding(dp(14), dp(13), dp(14), dp(13))
+        r.background = rr(TILE, LINE, 16)
         val iv = ImageView(this)
         if (icon != null) iv.setImageDrawable(icon) else iv.setImageResource(R.drawable.ic_logo)
-        r.addView(iv, lp(dp(40), dp(40)))
+        r.addView(iv, lp(dp(48), dp(48)))
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(dp(12), 0, dp(8), 0)
@@ -616,6 +640,65 @@ class MainActivity : Activity() {
     }
 
     // ================= PAGE: RECORD =================
+    // ================= PAGE: SETTINGS (v6) =================
+    private fun accentColor(index: Int): Int = when (index) {
+        1 -> Color.parseColor("#4B91F1")
+        2 -> Color.parseColor("#35B887")
+        3 -> Color.parseColor("#A47AF5")
+        else -> Color.parseColor("#E0444E")
+    }
+
+    private fun buildSettingsPage(): View {
+        val body = vbox(16, 8, 16, 28)
+        body.addView(pageHeader("PENGATURAN", "Atur tampilan dan pengalaman bermainmu"))
+
+        body.addView(sectionHead("WARNA AKSEN"))
+        val colors = listOf("MERAH", "BIRU", "HIJAU", "UNGU")
+        val colorValues = listOf("#E0444E", "#4B91F1", "#35B887", "#A47AF5")
+        val colorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val selected = Store.int(this, "accent", 0)
+        colors.forEachIndexed { index, name ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = rr(TILE, if (selected == index) accentColor(index) else LINE, 14)
+                setPadding(dp(4), dp(12), dp(4), dp(12))
+                setOnClickListener {
+                    Store.setInt(this@MainActivity, "accent", index)
+                    recreate()
+                }
+            }
+            val swatch = View(this).apply { background = rr(Color.parseColor(colorValues[index]), 0, 20) }
+            item.addView(swatch, lp(dp(22), dp(22)))
+            item.addView(tv(name, 9f, if (selected == index) Color.WHITE else DIM, bold = true, mono = true).apply {
+                setPadding(0, dp(7), 0, 0)
+            })
+            colorRow.addView(item, lp(0, -2, 1f).apply { if (index > 0) leftMargin = dp(7) })
+        }
+        body.addView(colorRow, lp(-1, -2))
+
+        body.addView(sectionHead("PENGALAMAN"))
+        val prefCard = card()
+        motionSw = styledSwitch().apply {
+            isChecked = Store.bool(this@MainActivity, "motion", true)
+            setOnCheckedChangeListener { _, checked -> Store.setBool(this@MainActivity, "motion", checked) }
+        }
+        prefCard.addView(switchRow("⌁", "Animasi antarmuka", "Transisi tab dan efek tekan yang lembut", motionSw))
+        body.addView(prefCard, lp(-1, -2))
+
+        body.addView(sectionHead("TENTANG"))
+        val about = card().apply { setPadding(dp(16), dp(15), dp(16), dp(15)) }
+        about.addView(tv("OPTIMEZ RIFFEX7  ·  V6.0", 12f, Color.WHITE, bold = true, mono = true))
+        about.addView(tv("Game Space independen dengan kontrol game, optimasi, HUD, dan alat sistem.", 11f, DIM).apply {
+            setPadding(0, dp(7), 0, 0)
+        })
+        about.addView(tv("Warna aksen dan preferensi disimpan di perangkat.", 10f, DIM).apply {
+            setPadding(0, dp(8), 0, 0)
+        })
+        body.addView(about, lp(-1, -2))
+        return ScrollView(this).apply { addView(body, ViewGroup.LayoutParams(-1, -2)) }
+    }
+
     private fun buildRecordPage(): View {
         val pg = vbox(16, 8, 16, 24)
         pg.addView(pageHeader("REKAM LAYAR", "Maks. 3 menit per rekaman. Butuh Shizuku aktif."))
