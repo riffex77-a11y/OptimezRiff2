@@ -1,8 +1,14 @@
 package com.optimez.riff
 
 import android.app.ActivityManager
+import android.app.AppOpsManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
 import rikka.shizuku.Shizuku
 import java.net.InetSocketAddress
@@ -20,11 +26,11 @@ object Sh {
 
     fun ready(): Boolean = on() && granted()
 
-    private fun proc(cmd: String): Process {
+    private fun proc(cmd: String): java.lang.Process {
         val m = Shizuku::class.java.getDeclaredMethod(
             "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java
         ).apply { isAccessible = true }
-        return m.invoke(null, arrayOf("sh", "-c", "exec 2>&1; $cmd"), null, null) as Process
+        return m.invoke(null, arrayOf("sh", "-c", "exec 2>&1; $cmd"), null, null) as java.lang.Process
     }
 
     fun run(cmd: String): Pair<Int, String> = try {
@@ -46,6 +52,13 @@ object Store {
     fun setBool(c: Context, k: String, v: Boolean) { p(c).edit().putBoolean(k, v).apply() }
     fun int(c: Context, k: String, d: Int = 0): Int = p(c).getInt(k, d)
     fun setInt(c: Context, k: String, v: Int) { p(c).edit().putInt(k, v).apply() }
+    fun str(c: Context, k: String, d: String = ""): String = p(c).getString(k, d) ?: d
+    fun setStr(c: Context, k: String, v: String) { p(c).edit().putString(k, v).apply() }
+
+    fun games(c: Context): Set<String> =
+        str(c, "games").split(",").filter { it.isNotBlank() }.toSet()
+
+    fun setGames(c: Context, s: Set<String>) = setStr(c, "games", s.joinToString(","))
 
     fun hist(c: Context): List<String> =
         (p(c).getString("hist", "") ?: "").split("\n").filter { it.isNotBlank() }
@@ -57,9 +70,24 @@ object Store {
     }
 }
 
+class BoostReport(
+    val ok: Boolean,
+    val lines: List<String>,
+    val before: Long,
+    val after: Long,
+    val stopped: Int
+)
+
 object Act {
     val animKeys = listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale")
     val hzList = listOf(0, 60, 90, 120)
+    val modeNames = listOf("RINGAN", "SEIMBANG", "AGRESIF")
+    val modeDesc = listOf(
+        "Animasi OFF, buffer log kecil, bersihkan RAM dasar. Paling aman untuk harian.",
+        "Ringan + bersihkan semua proses latar yang aman + terapkan profil sentuhan.",
+        "Seimbang + hentikan layanan latar + bersihkan cache semua app. Terbaik sebelum main game."
+    )
+    val touchNames = listOf("NORMAL", "SEIMBANG", "AGRESIF")
 
     fun hzLabel(v: Int): String = if (v == 0) "AUTO" else "$v Hz"
 
@@ -80,6 +108,13 @@ object Act {
         return false
     }
 
+    fun logBuf(enable: Boolean): Boolean {
+        if (!Sh.ready()) return false
+        val a = Sh.ok(if (enable) "logcat -b all -G 64K" else "logcat -b all -G 256K")
+        Sh.ok(if (enable) "setprop persist.logd.size 65536" else "setprop persist.logd.size ''")
+        return a
+    }
+
     fun hz(c: Context, v: Int): Boolean {
         if (!Sh.ready()) return false
         val a = if (v == 0) Sh.ok("settings delete system peak_refresh_rate")
@@ -90,24 +125,27 @@ object Act {
         return a && b
     }
 
-    fun touch(c: Context, enable: Boolean): Boolean {
-        val lp = if (enable) 200 else 400
-        val mp = if (enable) 200 else 300
+    // Profil sentuhan. 0 = normal, 1 = seimbang, 2 = agresif.
+    // Catatan: multi_press selalu dikembalikan ke 300 (nilai lama 200 bikin double-tap susah),
+    // dan long-press tidak diturunkan di bawah 250 ms supaya tap pelan tidak terbaca tahan-lama.
+    fun touch(c: Context, level: Int): Boolean {
+        val lp = when (level) { 1 -> 300; 2 -> 250; else -> 400 }
+        val ok: Boolean
         if (Sh.ready()) {
             val a = Sh.ok("settings put secure long_press_timeout $lp")
-            val b = Sh.ok("settings put secure multi_press_timeout $mp")
-            if (a && b) Store.setBool(c, "touch", enable)
-            return a && b
-        }
-        if (hasSecure(c)) {
-            return try {
+            val b = Sh.ok("settings put secure multi_press_timeout 300")
+            if (level == 2) Sh.ok("settings put system high_touch_sensitivity_enable 1")
+            else Sh.ok("settings delete system high_touch_sensitivity_enable")
+            ok = a && b
+        } else if (hasSecure(c)) {
+            ok = try {
                 Settings.Secure.putInt(c.contentResolver, "long_press_timeout", lp)
-                Settings.Secure.putInt(c.contentResolver, "multi_press_timeout", mp)
-                Store.setBool(c, "touch", enable)
+                Settings.Secure.putInt(c.contentResolver, "multi_press_timeout", 300)
                 true
             } catch (e: Throwable) { false }
-        }
-        return false
+        } else ok = false
+        if (ok) Store.setInt(c, "tp", level)
+        return ok
     }
 
     fun freeMb(c: Context): Long {
@@ -117,13 +155,132 @@ object Act {
         return mi.availMem / 1048576
     }
 
-    // Jalankan di thread background. Hasil: (sebelum, sesudah) dalam MB
-    fun clean(c: Context): Pair<Long, Long>? {
+    fun totalMb(c: Context): Long {
+        val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        return mi.totalMem / 1048576
+    }
+
+    private fun thirdParty(): Set<String> {
+        val r = Sh.run("pm list packages -3")
+        if (r.first != 0) return emptySet()
+        return r.second.lines().map { it.trim().removePrefix("package:") }.filter { it.isNotBlank() }.toSet()
+    }
+
+    private fun protectedPkgs(c: Context, keep: Set<String>): Set<String> {
+        val s = HashSet<String>(keep)
+        s.add(c.packageName)
+        s.add("moe.shizuku.privileged.api")
+        try {
+            val home = c.packageManager.resolveActivity(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
+            )
+            home?.activityInfo?.packageName?.let { s.add(it) }
+        } catch (e: Throwable) {}
+        try {
+            val ime = Settings.Secure.getString(c.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            ime?.substringBefore("/")?.let { s.add(it) }
+        } catch (e: Throwable) {}
+        return s
+    }
+
+    // Ambil paket pihak ketiga yang sedang di latar belakang dari LRU list.
+    // includeServices = true juga mengambil yang berstatus layanan latar (svc).
+    private fun bgPackages(c: Context, includeServices: Boolean, keep: Set<String>): List<String> {
+        val r = Sh.run("dumpsys activity lru")
+        if (r.first != 0) return emptyList()
+        val third = thirdParty()
+        if (third.isEmpty()) return emptyList()
+        val prot = protectedPkgs(c, keep)
+        val re = Regex("""#\s*\d+:\s+(\S+)\s.*?\d+:([A-Za-z0-9_.]+)/u\d+a\d+""")
+        val out = LinkedHashSet<String>()
+        for (line in r.second.lineSequence()) {
+            val m = re.find(line) ?: continue
+            val st = m.groupValues[1]
+            val pkg = m.groupValues[2]
+            val bg = st.startsWith("cch") || st.startsWith("cac") ||
+                (includeServices && (st.startsWith("svc") || st.startsWith("bsvc") || st.startsWith("prev")))
+            if (bg && pkg in third && pkg !in prot) out.add(pkg)
+        }
+        return out.toList()
+    }
+
+    // mode: 0 ringan, 1 seimbang, 2 agresif. Jalankan di thread background.
+    fun clean(c: Context, mode: Int, keep: Set<String> = emptySet()): Triple<Long, Long, Int>? {
         if (!Sh.ready()) return null
         val before = freeMb(c)
+        var n = 0
+        if (mode >= 1) {
+            val t = bgPackages(c, mode >= 2, keep)
+            n = t.size
+            if (t.isNotEmpty()) Sh.run(t.joinToString("; ") { "am kill $it" })
+        }
         Sh.run("am kill-all")
-        Thread.sleep(1200)
-        return Pair(before, freeMb(c))
+        Thread.sleep(900)
+        return Triple(before, freeMb(c), n)
+    }
+
+    fun trimCache(): Boolean = Sh.ok("pm trim-caches 128G")
+
+    fun gameMode(pkg: String): Boolean {
+        val a = Sh.ok("cmd game set --mode performance $pkg")
+        if (a) return true
+        return Sh.ok("cmd game mode performance $pkg")
+    }
+
+    // Satu tombol: animasi + log + sentuhan + bersihkan RAM + extra sesuai mode.
+    fun boost(c: Context, mode: Int, step: (Int, String) -> Unit): BoostReport {
+        val shOk = Sh.ready()
+        if (!shOk && !hasSecure(c)) {
+            return BoostReport(false, listOf("Shizuku belum aktif / izin belum diberikan"), 0, 0, 0)
+        }
+        val lines = ArrayList<String>()
+        step(8, "Mematikan animasi")
+        if (anim(c, true)) { Store.setBool(c, "opt", true); lines.add("Animasi sistem dimatikan") }
+        else lines.add("Animasi gagal diatur")
+
+        step(24, "Menyetel buffer log")
+        if (logBuf(true)) lines.add("Buffer log dikecilkan")
+
+        step(38, "Menyetel sentuhan")
+        val tp = Store.int(c, "tp", 0)
+        if (touch(c, tp)) lines.add("Profil sentuhan: " + touchNames[tp])
+        else lines.add("Sentuhan gagal diatur")
+
+        var before = freeMb(c)
+        var after = before
+        var stopped = 0
+        step(55, "Membersihkan RAM")
+        if (shOk) {
+            val r = clean(c, mode)
+            if (r != null) {
+                before = r.first; after = r.second; stopped = r.third
+                val d = after - before
+                lines.add("RAM dibersihkan (" + (if (d >= 0) "+$d" else "$d") + " MB)")
+                if (stopped > 0) lines.add("$stopped proses latar dihentikan")
+            }
+        } else lines.add("Bersihkan RAM butuh Shizuku")
+
+        if (mode >= 2 && shOk) {
+            step(80, "Membersihkan cache")
+            if (trimCache()) lines.add("Cache aplikasi dibersihkan")
+        }
+        val hzv = Store.int(c, "hz", 0)
+        if (hzv != 0 && shOk) {
+            step(92, "Refresh rate")
+            if (hz(c, hzv)) lines.add("Refresh rate: " + hzLabel(hzv))
+        }
+        step(100, "Selesai")
+        return BoostReport(true, lines, before, after, stopped)
+    }
+
+    fun restore(c: Context): Boolean {
+        val a = anim(c, false)
+        logBuf(false)
+        touch(c, 0)
+        Store.setBool(c, "opt", false)
+        return a
     }
 
     fun shot(): Boolean =
@@ -147,4 +304,71 @@ object Act {
         sk.close()
         "$ms"
     } catch (e: Throwable) { "--" }
+}
+
+class AppItem(val pkg: String, val name: String, val isGame: Boolean)
+
+object Games {
+    @Suppress("DEPRECATION")
+    fun launchable(c: Context): List<AppItem> {
+        val pm = c.packageManager
+        val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val list = pm.queryIntentActivities(q, 0)
+        val out = ArrayList<AppItem>()
+        val seen = HashSet<String>()
+        for (ri in list) {
+            val ai = ri.activityInfo.applicationInfo
+            val pkg = ai.packageName
+            if (pkg == c.packageName || !seen.add(pkg)) continue
+            val game = (ai.flags and ApplicationInfo.FLAG_IS_GAME) != 0 ||
+                (Build.VERSION.SDK_INT >= 26 && ai.category == ApplicationInfo.CATEGORY_GAME)
+            out.add(AppItem(pkg, ri.loadLabel(pm).toString(), game))
+        }
+        return out.sortedWith(compareByDescending<AppItem> { it.isGame }.thenBy { it.name.lowercase() })
+    }
+
+    @Suppress("DEPRECATION")
+    fun hasUsage(c: Context): Boolean = try {
+        val ao = c.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val uid = android.os.Process.myUid()
+        val m = if (Build.VERSION.SDK_INT >= 29)
+            ao.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, c.packageName)
+        else
+            ao.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, c.packageName)
+        m == AppOpsManager.MODE_ALLOWED
+    } catch (e: Throwable) { false }
+
+    fun grantUsage(c: Context): Boolean =
+        Sh.ready() && Sh.ok("appops set ${c.packageName} GET_USAGE_STATS allow")
+}
+
+// Melacak aplikasi yang sedang di depan. Panggil dari thread background.
+class FgTracker(private val c: Context) {
+    private var last: String? = null
+    private var lastQuery = 0L
+
+    @Suppress("DEPRECATION")
+    fun current(): String? {
+        if (Games.hasUsage(c)) {
+            try {
+                val usm = c.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+                val now = System.currentTimeMillis()
+                val begin = if (lastQuery == 0L) now - 3 * 3600_000L else lastQuery - 2000L
+                val ev = usm.queryEvents(begin, now)
+                val e = UsageEvents.Event()
+                while (ev.hasNextEvent()) {
+                    ev.getNextEvent(e)
+                    if (e.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) last = e.packageName
+                }
+                lastQuery = now
+            } catch (e: Throwable) {}
+            return last
+        }
+        if (Sh.ready()) {
+            val r = Sh.run("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | head -n 2")
+            val m = Regex("""u\d+\s+([A-Za-z0-9_.]+)/""").find(r.second)
+            if (m != null) last = m.groupValues[1]
+        }
+        return last
+    }
 }

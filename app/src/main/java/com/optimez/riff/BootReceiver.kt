@@ -11,7 +11,7 @@ class BootReceiver : BroadcastReceiver() {
         if (i.action != Intent.ACTION_BOOT_COMPLETED) return
         if (Store.bool(c, "auto") && Act.hasSecure(c)) {
             if (Store.bool(c, "opt")) Act.anim(c, true)
-            if (Store.bool(c, "touch")) Act.touch(c, true)
+            Act.touch(c, Store.int(c, "tp", 0))
         }
         if (Store.bool(c, "gs") && Settings.canDrawOverlays(c)) {
             try {
