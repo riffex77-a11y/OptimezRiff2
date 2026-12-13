@@ -318,84 +318,215 @@ class GameSpaceService : Service() {
         try { wm.updateViewLayout(v, lp) } catch (e: Throwable) {}
     }
 
-    // ================= Bubble =================
+    // ================= Bubble (garis tepi ROG) =================
+    private fun bubbleW(open: Boolean) = if (open) dp(44) else dp(14)
+
     private fun addBubble() {
         if (bubble != null) return
         val dm = resources.displayMetrics
-        val size = dp(46)
-        val fl = FrameLayout(this)
-        fl.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#EE101017"))
-            setStroke(dp(2), RED)
-        }
-        val iv = ImageView(this)
-        iv.setImageResource(R.drawable.ic_logo)
-        fl.addView(iv, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
-        fl.alpha = 0.8f
-
         val left = Store.int(this, "bs", 1) == 0
-        val m = dp(6)
+        val h = dp(64)
+        val tab = EdgeTab(this, !left)
         val lp = WindowManager.LayoutParams(
-            size, size, otype(),
+            bubbleW(false), h, otype(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = if (left) m else dm.widthPixels - size - m
-        lp.y = Store.int(this, "by", dm.heightPixels / 3).coerceIn(0, maxOf(0, dm.heightPixels - size))
+        lp.x = if (left) 0 else dm.widthPixels - lp.width
+        lp.y = Store.int(this, "by", dm.heightPixels / 3).coerceIn(0, maxOf(0, dm.heightPixels - h))
 
         val slop = ViewConfiguration.get(this).scaledTouchSlop
-        var sx = 0f; var sy = 0f; var ox = 0; var oy = 0; var moved = false
-        fl.setOnTouchListener { v, e ->
+        var sx = 0f; var sy = 0f; var oy = 0; var moved = false
+        tab.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     ui.removeCallbacks(fadeTask)
-                    v.animate().cancel(); v.alpha = 1f
-                    sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y; moved = false
+                    bubbleExpand(true)
+                    sx = e.rawX; sy = e.rawY; oy = lp.y; moved = false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - sx; val dy = e.rawY - sy
                     if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) moved = true
                     if (moved) {
-                        lp.x = (ox + dx).toInt(); lp.y = (oy + dy).toInt()
-                        try { wm.updateViewLayout(v, lp) } catch (ex: Throwable) {}
+                        lp.y = (oy + dy).toInt().coerceIn(0, maxOf(0, dm.heightPixels - h))
+                        try { wm.updateViewLayout(tab, lp) } catch (ex: Throwable) {}
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (moved) snap() else showPanel()
+                    if (moved) snap(e.rawX) else showPanel()
                     ui.postDelayed(fadeTask, 2500)
                 }
                 MotionEvent.ACTION_CANCEL -> ui.postDelayed(fadeTask, 2500)
             }
             true
         }
-        wm.addView(fl, lp)
-        bubble = fl
+        wm.addView(tab, lp)
+        bubble = tab
         bubbleLp = lp
         applyAwake()
-        ui.postDelayed(fadeTask, 3500)
+        ui.postDelayed(fadeTask, 3000)
     }
 
-    private fun snap() {
+    private fun bubbleExpand(open: Boolean) {
         val lp = bubbleLp ?: return
         val v = bubble ?: return
         val dm = resources.displayMetrics
-        val size = dp(46)
-        val m = dp(6)
-        val left = lp.x + size / 2 < dm.widthPixels / 2
-        lp.x = if (left) m else dm.widthPixels - size - m
-        lp.y = lp.y.coerceIn(0, maxOf(0, dm.heightPixels - size))
-        try { wm.updateViewLayout(v, lp) } catch (e: Throwable) {}
-        Store.setInt(this, "bs", if (left) 0 else 1)
+        val left = Store.int(this, "bs", 1) == 0
+        barAnim?.cancel()
+        val a = ValueAnimator.ofInt(lp.width, bubbleW(open))
+        a.duration = 140
+        a.addUpdateListener {
+            lp.width = it.animatedValue as Int
+            lp.x = if (left) 0 else dm.widthPixels - lp.width
+            try { wm.updateViewLayout(v, lp) } catch (e: Throwable) {}
+        }
+        barAnim = a
+        a.start()
+    }
+
+    private fun snap(rawX: Float? = null) {
+        val lp = bubbleLp ?: return
+        val v = bubble ?: return
+        val dm = resources.displayMetrics
+        val wasLeft = Store.int(this, "bs", 1) == 0
+        val left = if (rawX != null) rawX < dm.widthPixels / 2f else wasLeft
+        lp.y = lp.y.coerceIn(0, maxOf(0, dm.heightPixels - lp.height))
         Store.setInt(this, "by", lp.y)
+        if (left != wasLeft) {
+            Store.setInt(this, "bs", if (left) 0 else 1)
+            removeBubble()
+            addBubble()
+            return
+        }
+        lp.x = if (left) 0 else dm.widthPixels - lp.width
+        try { wm.updateViewLayout(v, lp) } catch (e: Throwable) {}
     }
 
     private fun removeBubble() {
         ui.removeCallbacks(fadeTask)
+        barAnim?.cancel()
         bubble?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
         bubble = null
         bubbleLp = null
+    }
+
+    // ================= Filter layar, kunci gestur, jendela mengambang =================
+    private fun applyFilter(mode: Int) {
+        filterV?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
+        filterV = null
+        if (mode == 0 || curGame == null) return
+        val v = View(this)
+        v.setBackgroundColor(if (mode == 1) Color.parseColor("#2AFF8A1E") else Color.parseColor("#2A1E78FF"))
+        val lp = WindowManager.LayoutParams(
+            -1, -1, otype(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        wm.addView(v, lp)
+        filterV = v
+    }
+
+    private fun applyGesture(on: Boolean) {
+        gestL?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
+        gestR?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
+        gestL = null; gestR = null
+        if (!on || curGame == null) return
+        fun strip(g: Int): View {
+            val v = View(this)
+            v.setOnTouchListener { _, _ -> true }
+            val lp = WindowManager.LayoutParams(
+                dp(14), -1, otype(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            )
+            lp.gravity = g or Gravity.TOP
+            wm.addView(v, lp)
+            return v
+        }
+        gestL = strip(Gravity.START)
+        gestR = strip(Gravity.END)
+        if (bubble != null) { removeBubble(); addBubble() }
+    }
+
+    private fun closeFloat() {
+        floatWeb?.let { try { it.stopLoading(); it.destroy() } catch (e: Throwable) {} }
+        floatWeb = null
+        floatV?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
+        floatV = null
+    }
+
+    @Suppress("SetJavaScriptEnabled")
+    private fun toggleFloat() {
+        if (floatV != null) { closeFloat(); return }
+        hidePanel()
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.background = ch(Color.parseColor("#F5050506"), RED, 10)
+        root.setPadding(dp(2), dp(2), dp(2), dp(2))
+
+        val web = WebView(this)
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        web.webViewClient = WebViewClient()
+        web.loadUrl("https://www.google.com")
+        floatWeb = web
+
+        val lp = WindowManager.LayoutParams(
+            dp(300), dp(230), otype(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = dp(60); lp.y = dp(70)
+
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        val title = tv("  RIFFEX7 WINDOW", 9f, RED, bold = true, mono = true)
+        title.gravity = Gravity.CENTER_VERTICAL
+        var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
+        title.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y }
+                MotionEvent.ACTION_MOVE -> {
+                    lp.x = (ox + e.rawX - sx).toInt(); lp.y = (oy + e.rawY - sy).toInt()
+                    try { wm.updateViewLayout(root, lp) } catch (ex: Throwable) {}
+                }
+            }
+            true
+        }
+        bar.addView(title, LinearLayout.LayoutParams(0, -1, 1f))
+        fun barBtn(t: String, click: () -> Unit) {
+            val b = tv(t, 13f, Color.WHITE, bold = true)
+            b.gravity = Gravity.CENTER
+            b.setOnClickListener { click() }
+            bar.addView(b, LinearLayout.LayoutParams(dp(38), -1))
+        }
+        barBtn("G") { web.loadUrl("https://www.google.com") }
+        barBtn("▶") { web.loadUrl("https://m.youtube.com") }
+        barBtn("✕") { closeFloat() }
+
+        root.addView(bar, LinearLayout.LayoutParams(-1, dp(32)))
+        root.addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+        wm.addView(root, lp)
+        floatV = root
+    }
+
+    private fun clearExtras() {
+        applyFilter(0)
+        applyGesture(false)
+        closeFloat()
+        if (replayOn) {
+            replayOn = false
+            thread { Rep.stop() }
+        }
     }
 
     // ================= Crosshair & HUD =================
@@ -438,13 +569,17 @@ class GameSpaceService : Service() {
         }
     }
 
-    // ================= Panel =================
+    // ================= Panel (gaya ROG) =================
+    private fun ch(fill: Int, stroke: Int, cut: Int = 8) =
+        Chamfer(fill, stroke, dp(cut).toFloat(), dp(1).toFloat())
+
     private inner class Tile(icon: String, name: String, click: (Tile) -> Unit) {
-        val sub = tv("", 9f, DIM, mono = true)
+        val sub = tv("", 8f, DIM, mono = true)
         val view = LinearLayout(this@GameSpaceService)
+        var onLong: ((Tile) -> Unit)? = null
 
         init {
-            val ic = tv(icon, 20f, Color.WHITE)
+            val ic = tv(icon, 19f, Color.WHITE)
             ic.gravity = Gravity.CENTER
             val nm = tv(name, 9f, Color.WHITE, bold = true)
             nm.gravity = Gravity.CENTER
@@ -460,15 +595,20 @@ class GameSpaceService : Service() {
             view.addView(sub)
             on(false)
             view.setOnClickListener {
-                it.animate().scaleX(0.92f).scaleY(0.92f).setDuration(60).withEndAction {
+                it.animate().scaleX(0.93f).scaleY(0.93f).setDuration(60).withEndAction {
                     it.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
                 }.start()
                 click(this)
             }
+            view.setOnLongClickListener {
+                val f = onLong
+                if (f != null) f(this)
+                f != null
+            }
         }
 
         fun on(b: Boolean) {
-            view.background = if (b) rr(Color.parseColor("#33FF3B3B"), RED, 14) else rr(TILE, LINE, 14)
+            view.background = if (b) ch(Color.parseColor("#33FF2D2D"), RED) else ch(TILE, LINE)
             sub.setTextColor(if (b) RED else DIM)
         }
 
@@ -479,6 +619,15 @@ class GameSpaceService : Service() {
         if (Sh.ready()) return false
         toast("Butuh Shizuku aktif")
         return true
+    }
+
+    private fun info(t: String) = ui.post { infoTv?.text = t }
+
+    private fun section(t: String): TextView {
+        val x = tv("▍ $t", 9f, RED, bold = true, mono = true)
+        x.letterSpacing = 0.18f
+        x.setPadding(dp(2), dp(14), 0, dp(6))
+        return x
     }
 
     private fun slider(icon: String, mx: Int, cur: Int, onChange: (Int, Boolean) -> Unit): View {
@@ -511,19 +660,92 @@ class GameSpaceService : Service() {
         }
     }
 
+    private fun grid(tiles: List<Tile>, cols: Int): LinearLayout {
+        val g = LinearLayout(this)
+        g.orientation = LinearLayout.VERTICAL
+        tiles.chunked(cols).forEach { rowTiles ->
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            rowTiles.forEach {
+                row.addView(it.view, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            }
+            repeat(cols - rowTiles.size) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            }
+            g.addView(row)
+        }
+        return g
+    }
+
+    @Suppress("DEPRECATION")
+    private fun maxHz(): Int {
+        val m = wm.defaultDisplay.supportedModes.maxOfOrNull { it.refreshRate } ?: return 0
+        val r = Math.round(m)
+        return if (r > 61) r else 0
+    }
+
+    private val perfNames = listOf("STANDAR", "DINAMIS", "X-MODE")
+    private val perfDesc = listOf(
+        "Bawaan sistem. Hemat baterai, tanpa pembersihan RAM.",
+        "Boost ringan, sentuhan seimbang, refresh rate otomatis.",
+        "Boost penuh, sentuhan agresif, refresh rate tertinggi, Game Mode performa."
+    )
+
+    private fun applyPerf(pkg: String, idx: Int) {
+        info("Menerapkan ${perfNames[idx]}...")
+        thread {
+            Store.setInt(this, "xmode", idx)
+            Store.setInt(this, "mode", idx)
+            Act.touch(this, idx)
+            Act.hz(this, if (idx == 2) maxHz() else 0)
+            if (idx >= 1) Act.clean(this, idx, setOf(pkg))
+            val gm = if (idx == 2) Act.gameMode(pkg) else Sh.ok("cmd game set --mode standard $pkg")
+            Store.log(this, "PERF ${perfNames[idx]} $curName")
+            info("MODE ${perfNames[idx]} aktif" + if (idx == 2 && !gm) " (Game Mode tidak didukung HP ini)" else "")
+        }
+    }
+
+    private fun lagCheck(done: (String) -> Unit) {
+        thread {
+            val ps = ArrayList<Int>()
+            var lost = 0
+            repeat(6) {
+                val r = Act.ping().toIntOrNull()
+                if (r == null) lost++ else ps.add(r)
+                Thread.sleep(350)
+            }
+            val avg = if (ps.isEmpty()) 0 else ps.sum() / ps.size
+            val mx = ps.maxOrNull() ?: 0
+            val mn = ps.minOrNull() ?: 0
+            @Suppress("DEPRECATION")
+            val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val t = (b?.getIntExtra("temperature", 0) ?: 0) / 10f
+            val free = Act.freeMb(this)
+            val verdict = when {
+                lost >= 2 || avg > 120 -> "JARINGAN BERMASALAH"
+                mx - mn > 80 -> "JARINGAN TIDAK STABIL"
+                t >= 43f -> "HP PANAS, KINERJA BISA TURUN"
+                free < 600 -> "RAM RENDAH, COBA BOOST"
+                else -> "AMAN"
+            }
+            done(String.format(Locale.US, "PING %dms (%d-%d)  %.1f°C  RAM %dMB  >>  %s", avg, mn, mx, t, free, verdict))
+        }
+    }
+
     private fun showPanel() {
         val pkg = curGame ?: return
         if (panel != null) return
         val dm = resources.displayMetrics
         val land = dm.widthPixels > dm.heightPixels
+        val right = Store.int(this, "bs", 1) != 0
 
         val root = FrameLayout(this)
-        root.setBackgroundColor(Color.parseColor("#88000000"))
+        root.setBackgroundColor(Color.parseColor("#66000000"))
         root.setOnClickListener { hidePanel() }
 
         val body = LinearLayout(this)
         body.orientation = LinearLayout.VERTICAL
-        body.setPadding(dp(16), dp(14), dp(16), dp(if (land) 14 else 30))
+        body.setPadding(dp(16), dp(22), dp(16), dp(if (land) 16 else 30))
 
         // ---- Header ----
         val head = LinearLayout(this)
@@ -539,7 +761,7 @@ class GameSpaceService : Service() {
         nm.maxLines = 1
         nm.ellipsize = TextUtils.TruncateAt.END
         col.addView(nm)
-        val st = tv("", 11f, DIM, mono = true)
+        val st = tv("", 10f, DIM, mono = true)
         col.addView(st)
         subTv = st
         head.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
@@ -549,47 +771,111 @@ class GameSpaceService : Service() {
         head.addView(close)
         body.addView(head)
 
-        // ---- Statistik ----
-        val statRow = LinearLayout(this)
-        statRow.orientation = LinearLayout.HORIZONTAL
-        statRow.background = rr(TILE, LINE, 14)
-        statRow.setPadding(dp(6), dp(10), dp(6), dp(10))
-        fun stat(name: String): TextView {
-            val v = tv("--", 14f, Color.WHITE, bold = true, mono = true)
-            v.gravity = Gravity.CENTER
+        // ---- Monitor ----
+        body.addView(section("MONITOR"))
+        fun cell(name: String, graph: LineGraph?): Pair<View, TextView> {
             val c = LinearLayout(this)
             c.orientation = LinearLayout.VERTICAL
-            c.gravity = Gravity.CENTER_HORIZONTAL
-            val l = tv(name, 9f, DIM, mono = true)
-            l.gravity = Gravity.CENTER
-            c.addView(l)
+            c.setPadding(dp(10), dp(8), dp(10), dp(8))
+            c.background = ch(TILE, LINE)
+            c.addView(tv(name, 8f, DIM, mono = true))
+            val v = tv("--", 15f, Color.WHITE, bold = true, mono = true)
             c.addView(v)
-            statRow.addView(c, LinearLayout.LayoutParams(0, -2, 1f))
-            return v
+            if (graph != null) c.addView(graph, LinearLayout.LayoutParams(-1, dp(26)).apply { topMargin = dp(4) })
+            return Pair(c, v)
         }
-        ramTv = stat("RAM FREE")
-        tempTv = stat("TEMP")
-        pingTv = stat("PING")
-        hzTv = stat("DISPLAY")
-        body.addView(statRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        fun cellRow(vararg cells: View): LinearLayout {
+            val r = LinearLayout(this)
+            r.orientation = LinearLayout.HORIZONTAL
+            cells.forEach { r.addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }) }
+            return r
+        }
+        val cRam = cell("RAM FREE", null)
+        val cFps = cell("FPS ~", null)
+        val cHz = cell("DISPLAY", null)
+        val tg = LineGraph(this); val pg = LineGraph(this)
+        val cTemp = cell("TEMP", tg)
+        val cPing = cell("PING", pg)
+        ramTv = cRam.second; fpsTv = cFps.second; hzTv = cHz.second
+        tempTv = cTemp.second; pingTv = cPing.second
+        tempGraph = tg; pingGraph = pg
+        fpsTv?.text = lastFps
+        body.addView(cellRow(cRam.first, cFps.first, cHz.first))
+        body.addView(cellRow(cTemp.first, cPing.first))
+        val cpu = tv("", 10f, DIM, mono = true)
+        cpu.setPadding(dp(4), dp(4), 0, 0)
+        cpu.visibility = View.GONE
+        cpuTv = cpu
+        body.addView(cpu)
 
-        // ---- Slider ----
-        val br = try { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) } catch (e: Throwable) { 128 }
-        body.addView(
-            slider("☀", 255, br) { v, force -> setBrightness(v, force) },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
-        )
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val vmax = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        body.addView(
-            slider("🔊", vmax, am.getStreamVolume(AudioManager.STREAM_MUSIC)) { v, _ ->
-                try { am.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0) } catch (e: Throwable) {}
-            },
-            LinearLayout.LayoutParams(-1, -2)
-        )
+        // ---- Performance Mode ----
+        body.addView(section("PERFORMANCE MODE"))
+        val perfRow = LinearLayout(this)
+        perfRow.orientation = LinearLayout.HORIZONTAL
+        val perfBtns = ArrayList<TextView>()
+        val curMode = Store.int(this, "xmode", 1).coerceIn(0, 2)
+        val perfDescTv = tv(perfDesc[curMode], 10f, DIM, mono = true)
+        perfDescTv.setPadding(dp(4), dp(6), dp(4), 0)
+        fun paintPerf(sel: Int) {
+            perfBtns.forEachIndexed { i, b ->
+                val on = i == sel
+                b.setTextColor(if (on) Color.WHITE else DIM)
+                b.background = if (on) ch(Color.parseColor("#5C1414"), RED) else ch(TILE, LINE)
+            }
+            perfDescTv.text = perfDesc[sel]
+        }
+        perfNames.forEachIndexed { i, n ->
+            val b = tv(n, 11f, DIM, bold = true, mono = true)
+            b.gravity = Gravity.CENTER
+            b.letterSpacing = 0.08f
+            b.setPadding(0, dp(12), 0, dp(12))
+            b.setOnClickListener {
+                if (needSh()) return@setOnClickListener
+                paintPerf(i)
+                applyPerf(pkg, i)
+            }
+            perfBtns.add(b)
+            perfRow.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+        }
+        paintPerf(curMode)
+        body.addView(perfRow)
+        body.addView(perfDescTv)
 
-        // ---- Tile ----
-        val boostT = Tile("⚡", "BOOST") boost@{ t ->
+        // ---- Toggle cepat ----
+        fun toggleTile(icon: String, name: String, key: String, def: Boolean, after: (Boolean) -> Unit): Tile {
+            val t = Tile(icon, name) { x ->
+                val on = !Store.bool(this, key, def)
+                Store.setBool(this, key, on)
+                x.on(on); x.text(if (on) "ON" else "OFF")
+                after(on)
+            }
+            val cur = Store.bool(this, key, def)
+            t.on(cur); t.text(if (cur) "ON" else "OFF")
+            return t
+        }
+        val dndT = toggleTile("☾", "JANGAN GANGGU", "g_dnd", false) { applyEnv() }
+        val popT = toggleTile("✉", "BLOK POPUP", "g_heads", true) { applyEnv() }
+        val callT = toggleTile("☎", "BLOK PANGGILAN", "g_calls", false) { applyEnv() }
+        val gestT = toggleTile("▣", "KUNCI GESTUR", "g_gest", false) { applyGesture(it) }
+        val awakeT = toggleTile("☀", "LAYAR NYALA", "g_awake", false) { applyEnv() }
+        val crossT = toggleTile("✛", "CROSSHAIR", "cross", false) { applyCross(it) }
+        val hudT = toggleTile("▤", "HUD", "g_hud", false) { applyHud(it) }
+        val filNames = listOf("OFF", "HANGAT", "DINGIN")
+        val filT = Tile("◐", "FILTER") { t ->
+            val nx = (Store.int(this, "g_filter", 0) + 1) % 3
+            Store.setInt(this, "g_filter", nx)
+            applyFilter(nx)
+            t.on(nx > 0); t.text(filNames[nx])
+        }
+        val fv = Store.int(this, "g_filter", 0).coerceIn(0, 2)
+        filT.on(fv > 0); filT.text(filNames[fv])
+
+        val cols = if (land) 3 else 4
+        body.addView(section("TOGGLE CEPAT"))
+        body.addView(grid(listOf(dndT, popT, callT, gestT, awakeT, crossT, filT, hudT), cols))
+
+        // ---- Alat ----
+        val boostT = Tile("⚡", "BOOST RAM") boost@{ t ->
             if (needSh()) return@boost
             t.text("...")
             thread {
@@ -603,7 +889,7 @@ class GameSpaceService : Service() {
         }
         boostT.text("TAP")
 
-        val shotT = Tile("📸", "SCREENSHOT") shot@{ _ ->
+        val shotT = Tile("◎", "SCREENSHOT") shot@{ _ ->
             if (needSh()) return@shot
             hidePanel()
             thread {
@@ -613,7 +899,7 @@ class GameSpaceService : Service() {
         }
         shotT.text("TAP")
 
-        val recT = Tile("⏺", "REKAM") rec@{ t ->
+        val recT = Tile("●", "REKAM") rec@{ t ->
             if (needSh()) return@rec
             thread {
                 if (Act.recording()) {
@@ -631,106 +917,79 @@ class GameSpaceService : Service() {
             ui.post { recT.on(r); recT.text(if (r) "REC" else "SIAP") }
         }
 
-        fun toggleTile(icon: String, name: String, key: String, def: Boolean, after: (Boolean) -> Unit): Tile {
-            val t = Tile(icon, name) { x ->
-                val on = !Store.bool(this, key, def)
-                Store.setBool(this, key, on)
-                x.on(on); x.text(if (on) "ON" else "OFF")
-                after(on)
-            }
-            val cur = Store.bool(this, key, def)
-            t.on(cur); t.text(if (cur) "ON" else "OFF")
-            return t
-        }
-
-        val crossT = toggleTile("✛", "CROSSHAIR", "cross", false) { applyCross(it) }
-        val dndT = toggleTile("🔕", "JANGAN GANGGU", "g_dnd", false) { applyEnv() }
-        val popT = toggleTile("💬", "BLOK POPUP", "g_heads", true) { applyEnv() }
-        val hudT = toggleTile("📊", "HUD", "g_hud", false) { applyHud(it) }
-        val awakeT = toggleTile("💡", "LAYAR NYALA", "g_awake", false) { applyEnv() }
-
-        val touchT = Tile("👆", "SENTUHAN") touch@{ t ->
-            if (!Sh.ready() && !Act.hasSecure(this)) { toast("Butuh Shizuku aktif"); return@touch }
-            val nx = (Store.int(this, "tp", 0) + 1) % 3
-            t.text("...")
+        val repT = Tile("↺", "REPLAY 30s") rep@{ t ->
+            if (needSh()) return@rep
             thread {
-                val ok = Act.touch(this, nx)
-                ui.post {
-                    val v = Store.int(this, "tp", 0)
-                    t.text(Act.touchNames[v]); t.on(v > 0)
-                    if (!ok) toast("Gagal")
+                if (!replayOn) {
+                    val ok = Rep.start()
+                    replayOn = ok
+                    ui.post {
+                        t.on(ok); t.text(if (ok) "BUFFER" else "GAGAL")
+                        if (ok) toast("Replay aktif. Tap lagi untuk simpan 30 detik terakhir, tahan untuk stop.")
+                    }
+                } else {
+                    ui.post { t.text("MENYIMPAN") }
+                    val ok = Rep.save()
+                    if (ok) Rep.start() else replayOn = false
+                    ui.post {
+                        t.on(replayOn); t.text(if (replayOn) "BUFFER" else "GAGAL")
+                        toast(if (ok) "Klip tersimpan di Movies/OptimezRiff" else "Belum ada klip")
+                    }
                 }
             }
         }
-        val tpv = Store.int(this, "tp", 0)
-        touchT.text(Act.touchNames[tpv]); touchT.on(tpv > 0)
-
-        val hzT = Tile("🔄", "REFRESH") hz@{ t ->
-            if (needSh()) return@hz
-            val nx = Act.hzList[(Act.hzList.indexOf(Store.int(this, "hz", 0)) + 1) % Act.hzList.size]
-            t.text("...")
+        repT.onLong = { t ->
             thread {
-                val ok = Act.hz(this, nx)
-                ui.post {
-                    val v = Store.int(this, "hz", 0)
-                    t.text(Act.hzLabel(v)); t.on(v > 0)
-                    if (!ok) toast("Gagal (tergantung merek HP)")
-                }
+                Rep.stop()
+                replayOn = false
+                ui.post { t.on(false); t.text("OFF"); toast("Replay dihentikan") }
             }
         }
-        val hzv = Store.int(this, "hz", 0)
-        hzT.text(Act.hzLabel(hzv)); hzT.on(hzv > 0)
+        repT.on(replayOn); repT.text(if (replayOn) "BUFFER" else "OFF")
 
-        val perfT = Tile("🎮", "PERFORMA") perf@{ t ->
-            if (needSh()) return@perf
+        val winT = Tile("❐", "JENDELA") { _ -> toggleFloat() }
+        winT.text("TAP")
+
+        val lagT = Tile("≋", "LAG-CHECK") lag@{ t ->
             t.text("...")
-            thread {
-                val ok = Act.gameMode(pkg)
-                ui.post {
-                    t.text(if (ok) "ON" else "N/A"); t.on(ok)
-                    toast(if (ok) "Mode performa game diaktifkan" else "HP ini tidak mendukung Game Mode")
-                }
+            info("Mengukur 2 detik...")
+            lagCheck { res ->
+                ui.post { t.text("TAP"); infoTv?.text = res }
             }
         }
-        perfT.text("TAP")
+        lagT.text("TAP")
 
-        val tiles = listOf(boostT, perfT, shotT, recT, touchT, hzT, crossT, hudT, dndT, popT, awakeT)
-        val grid = LinearLayout(this)
-        grid.orientation = LinearLayout.VERTICAL
-        tiles.chunked(4).forEach { rowTiles ->
-            val row = LinearLayout(this)
-            row.orientation = LinearLayout.HORIZONTAL
-            rowTiles.forEach {
-                row.addView(it.view, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
-            }
-            repeat(4 - rowTiles.size) {
-                row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
-            }
-            grid.addView(row)
-        }
-        body.addView(grid, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        body.addView(section("ALAT"))
+        body.addView(grid(listOf(boostT, shotT, recT, repT, winT, lagT), cols))
+        val infoT = tv("", 10f, Color.parseColor("#C9C9D2"), mono = true)
+        infoT.setPadding(dp(4), dp(6), dp(4), 0)
+        infoTv = infoT
+        body.addView(infoT)
 
-        // ---- Bungkus + scroll ----
-        val scroll = ScrollView(this)
+        // ---- Slider ----
+        body.addView(section("KONTROL"))
+        val br = try { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) } catch (e: Throwable) { 128 }
+        body.addView(slider("☀", 255, br) { v, force -> setBrightness(v, force) })
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val vmax = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        body.addView(slider("♪", vmax, am.getStreamVolume(AudioManager.STREAM_MUSIC)) { v, _ ->
+            try { am.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0) } catch (e: Throwable) {}
+        })
+
+        // ---- Bungkus ----
+        val scroll: ScrollView = if (land) ScrollView(this) else MaxHeightScroll(this, (dm.heightPixels * 0.8f).toInt())
         scroll.isVerticalScrollBarEnabled = false
         scroll.isClickable = true
         scroll.addView(body, FrameLayout.LayoutParams(-1, -2))
-        val wrap = FrameLayout(this)
-        wrap.isClickable = true
-        val bg = GradientDrawable()
-        bg.setColor(Color.parseColor("#F7101017"))
-        bg.setStroke(dp(1), LINE)
-        if (land) bg.cornerRadius = dp(20).toFloat()
-        else {
-            val r = dp(24).toFloat()
-            bg.cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-        }
-        wrap.background = bg
-        wrap.addView(scroll, FrameLayout.LayoutParams(-1, -2))
 
+        val wrap = if (land) RogFrame(this, right, !right, !right, right)
+        else RogFrame(this, true, true, false, false)
+        wrap.isClickable = true
+        wrap.addView(scroll, FrameLayout.LayoutParams(-1, if (land) -1 else -2))
+
+        val pw = minOf(dp(390), (dm.widthPixels * 0.5f).toInt())
         val lpCard = if (land) {
-            FrameLayout.LayoutParams(minOf(dp(400), (dm.widthPixels * 0.72f).toInt()), -2, Gravity.END or Gravity.CENTER_VERTICAL)
-                .apply { setMargins(0, dp(12), dp(12), dp(12)) }
+            FrameLayout.LayoutParams(pw, -1, if (right) Gravity.END else Gravity.START)
         } else {
             FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
         }
@@ -748,21 +1007,31 @@ class GameSpaceService : Service() {
         }
         wm.addView(root, lp)
         panel = root
+        wrapV = wrap
+        if (land) { wrapDX = (if (right) pw else -pw).toFloat(); wrapDY = 0f }
+        else { wrapDX = 0f; wrapDY = dm.heightPixels * 0.6f }
 
-        wrap.alpha = 0f
-        if (land) wrap.translationX = dp(120).toFloat() else wrap.translationY = dp(200).toFloat()
-        wrap.animate().alpha(1f).translationX(0f).translationY(0f).setDuration(220).start()
+        root.alpha = 0f
+        wrap.translationX = wrapDX
+        wrap.translationY = wrapDY
+        root.animate().alpha(1f).setDuration(200).start()
+        wrap.animate().translationX(0f).translationY(0f).setDuration(260)
+            .setInterpolator(DecelerateInterpolator()).start()
 
         updateStats()
     }
 
     private fun hidePanel() {
         val p = panel ?: return
+        val w = wrapV
         panel = null
+        wrapV = null
         subTv = null; ramTv = null; tempTv = null; pingTv = null; hzTv = null
-        p.animate().alpha(0f).setDuration(140).withEndAction {
+        fpsTv = null; cpuTv = null; tempGraph = null; pingGraph = null; infoTv = null
+        p.animate().alpha(0f).setDuration(180).withEndAction {
             try { wm.removeView(p) } catch (e: Throwable) {}
         }.start()
+        w?.animate()?.translationX(wrapDX)?.translationY(wrapDY)?.setDuration(180)?.start()
     }
 
     @Suppress("DEPRECATION")
@@ -780,13 +1049,35 @@ class GameSpaceService : Service() {
         ramTv?.text = "$free MB"
         tempTv?.text = String.format(Locale.US, "%.1f°C", t)
         tempTv?.setTextColor(if (t >= 43f) RED else if (t >= 38f) Color.parseColor("#FFA93B") else Color.WHITE)
+        tempGraph?.push(t)
         hzTv?.text = "$hzs Hz"
-        subTv?.text = "Sesi $sess  •  Baterai $pct%"
-        hud?.text = "RAM ${free}M  ${String.format(Locale.US, "%.0f", t)}°C  ${lastPing}ms  ${hzs}Hz  " +
+        subTv?.text = "SESI $sess  •  BAT $pct%"
+        hud?.text = "RAM ${free}M  ${String.format(Locale.US, "%.0f", t)}°C  ${lastPing}ms  ${lastFps}fps  ${hzs}Hz  " +
             SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+
+        val pkg = curGame
+        val wantFps = pkg != null && (panel != null || hud != null)
+        val wantCpu = panel != null
         thread {
             val ms = Act.ping()
-            ui.post { lastPing = ms; pingTv?.text = "$ms ms" }
+            val fps = if (wantFps && pkg != null) Fps.read(pkg) else null
+            val cpu = if (wantCpu) Cpu.maxMhz() else null
+            ui.post {
+                lastPing = ms
+                pingTv?.text = "$ms ms"
+                ms.toIntOrNull()?.let { pingGraph?.push(it.toFloat()) }
+                if (fps != null) lastFps = fps.toString()
+                fpsTv?.text = fps?.toString() ?: "--"
+                val cv = cpuTv
+                if (cv != null) {
+                    if (cpu != null) {
+                        cv.text = String.format(Locale.US, "CPU  %.2f GHz", cpu / 1000f)
+                        cv.visibility = View.VISIBLE
+                    } else {
+                        cv.visibility = View.GONE
+                    }
+                }
+            }
         }
     }
 }
