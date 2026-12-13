@@ -94,6 +94,26 @@ class MainActivity : Activity() {
     private lateinit var termOut: TextView
     private lateinit var termScroll: ScrollView
 
+    // v7: pengenalan, izin, status Game Space
+    private lateinit var permBanner: LinearLayout
+    private lateinit var bannerTv: TextView
+    private lateinit var bannerStepsTv: TextView
+    private lateinit var onboard: View
+    private lateinit var obOverlaySt: TextView
+    private lateinit var obUsageSt: TextView
+    private lateinit var obNotifSt: TextView
+    private lateinit var obBattSt: TextView
+    private lateinit var obShSt: TextView
+    private lateinit var obFinish: TextView
+    private lateinit var gsStatusTv: TextView
+    private lateinit var gsStatusSub: TextView
+    private lateinit var gsActBtn: TextView
+    private lateinit var gsAutoSw: Switch
+    private lateinit var permNotif: TextView
+    private lateinit var permBatt: TextView
+    private var obSkipped = false
+    private var bannerKey = ""
+
     // v6 personalization
     private lateinit var accentInfo: TextView
     private lateinit var motionSw: Switch
@@ -286,6 +306,20 @@ class MainActivity : Activity() {
         top.addView(pill)
         root.addView(top, lp(-1, -2))
 
+        // ----- Banner izin dicabut -----
+        permBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rr(Color.parseColor("#33FFA93B"), AMBER, 14)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            visibility = View.GONE
+        }
+        bannerTv = tv("", 12f, Color.WHITE, bold = true)
+        bannerStepsTv = tv("", 10f, SOFT).apply { setPadding(0, dp(4), 0, dp(8)) }
+        permBanner.addView(bannerTv)
+        permBanner.addView(bannerStepsTv)
+        permBanner.addView(btn("PULIHKAN IZIN", true) { fixFirst(GS.required(this)) }, lp(-1, dp(38)))
+        root.addView(permBanner, lp(-1, -2).apply { setMargins(dp(16), 0, dp(16), dp(6)) })
+
         // ----- Pages -----
         val content = FrameLayout(this)
         pages.add(buildBoostPage())
@@ -320,7 +354,14 @@ class MainActivity : Activity() {
         }
         root.addView(bar, lp(-1, -2))
 
-        setContentView(root)
+        // Pengguna lama yang sudah aktif dan izinnya lengkap tidak perlu pengenalan ulang.
+        if (!GS.setupDone(this) && GS.enabled(this) && GS.required(this).isEmpty()) Store.setBool(this, "gs_setup", true)
+        val frame = FrameLayout(this)
+        frame.addView(root, FrameLayout.LayoutParams(-1, -1))
+        onboard = buildOnboarding()
+        frame.addView(onboard, FrameLayout.LayoutParams(-1, -1))
+        onboard.visibility = if (GS.setupDone(this)) View.GONE else View.VISIBLE
+        setContentView(frame)
         selectTab(0)
         renderHist()
         loadGames()
@@ -456,9 +497,14 @@ class MainActivity : Activity() {
         val body = vbox(16, 8, 16, 24)
         body.addView(pageHeader("GAME SPACE", "Bubble muncul otomatis hanya saat game pilihanmu dibuka"))
 
-        val main = card()
-        gsSw = styledSwitch().apply { setOnClickListener { toggleGs(isChecked) } }
-        main.addView(switchRow("▣", "Aktifkan Game Space", "Siaga di latar, muncul saat game dibuka", gsSw))
+        gsSw = styledSwitch()   // tidak ditampilkan lagi; dipertahankan untuk logika lama
+        val main = card().apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }
+        gsStatusTv = tv("", 14f, Color.WHITE, bold = true, spacing = 0.06f)
+        gsStatusSub = tv("", 11f, DIM).apply { setPadding(0, dp(4), 0, 0) }
+        gsActBtn = btn("AKTIFKAN KEMBALI", true) { gsAct() }
+        main.addView(gsStatusTv)
+        main.addView(gsStatusSub)
+        main.addView(gsActBtn, lp(-1, dp(42)).apply { topMargin = dp(12) })
         body.addView(main, lp(-1, -2))
 
         // ----- Izin -----
@@ -467,6 +513,8 @@ class MainActivity : Activity() {
         permOverlay = tv("", 11f, DIM, mono = true)
         permUsage = tv("", 11f, DIM, mono = true)
         permShizuku = tv("", 11f, DIM, mono = true)
+        permNotif = tv("", 11f, DIM, mono = true)
+        permBatt = tv("", 11f, DIM, mono = true)
         fun permRow(name: String, status: TextView, action: String?, click: () -> Unit): LinearLayout {
             val r = LinearLayout(this)
             r.orientation = LinearLayout.HORIZONTAL
@@ -485,6 +533,11 @@ class MainActivity : Activity() {
         })
         pc.addView(divider(), lp(-1, dp(1)))
         pc.addView(permRow("Deteksi game (Akses penggunaan)", permUsage, "IZINKAN") { grantUsage() })
+        pc.addView(divider(), lp(-1, dp(1)))
+        pc.addView(divider(), lp(-1, dp(1)))
+        pc.addView(permRow("Notifikasi", permNotif, "IZINKAN") { askNotif() })
+        pc.addView(divider(), lp(-1, dp(1)))
+        pc.addView(permRow("Tanpa batasan baterai", permBatt, "ATUR") { askBattery() })
         pc.addView(divider(), lp(-1, dp(1)))
         pc.addView(permRow("Shizuku", permShizuku, null) {})
         body.addView(pc, lp(-1, -2))
@@ -626,6 +679,9 @@ class MainActivity : Activity() {
         val sh = Sh.ready()
         permShizuku.text = if (sh) "● SIAP" else if (Sh.on()) "○ IZIN BELUM DIBERIKAN" else "○ TIDAK BERJALAN"
         permShizuku.setTextColor(if (sh) GREEN else AMBER)
+        stRow(permNotif, GS.notifOk(this), "AKTIF", "BELUM")
+        stRow(permBatt, GS.batteryOk(this), "TANPA BATASAN", "BELUM (disarankan)")
+        updateGsUi()
     }
 
     private fun grantUsage() {
@@ -641,6 +697,290 @@ class MainActivity : Activity() {
 
     // ================= PAGE: RECORD =================
     // ================= PAGE: SETTINGS (v6) =================
+    // ================= PENGENALAN, IZIN & STATUS GAME SPACE (v7) =================
+    private var lastEnsure = 0L
+    private var gsAct: () -> Unit = {}
+
+    private fun stRow(t: TextView, ok: Boolean, yes: String, no: String) {
+        t.text = if (ok) "● $yes" else "○ $no"
+        t.setTextColor(if (ok) GREEN else AMBER)
+    }
+
+    private fun fixFirst(miss: List<Need>) {
+        if (miss.isEmpty()) return
+        try {
+            startActivity(GS.fixIntent(this, miss[0].key))
+        } catch (e: Throwable) {
+            toast("Buka Pengaturan > Aplikasi > Optimez Riff, lalu aktifkan izinnya.")
+        }
+    }
+
+    private fun askNotif() {
+        val granted = Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (!granted && !Store.bool(this, "asked_notif")) {
+            Store.setBool(this, "asked_notif", true)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        } else {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                )
+            } catch (e: Throwable) {
+                toast("Buka Pengaturan > Aplikasi > Optimez Riff > Notifikasi.")
+            }
+        }
+    }
+
+    private fun askBattery() {
+        try {
+            startActivity(GS.fixIntent(this, "battery"))
+        } catch (e: Throwable) {
+            try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (e2: Throwable) {
+                toast("Buka Pengaturan > Baterai > Optimez Riff > Tanpa batasan.")
+            }
+        }
+    }
+
+    private fun openShizuku() {
+        if (Sh.on() && !Sh.granted()) {
+            Shizuku.requestPermission(1001)
+            return
+        }
+        val i = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+        if (i != null) startActivity(i) else toast("Shizuku belum terpasang.")
+    }
+
+    private fun showOnboarding() {
+        obSkipped = false
+        onboard.alpha = 1f
+        onboard.visibility = View.VISIBLE
+        updateGsUi()
+    }
+
+    private fun obRow(
+        title: String, tag: String, desc: String, st: TextView, action: String?, click: () -> Unit
+    ): LinearLayout {
+        val r = LinearLayout(this)
+        r.orientation = LinearLayout.HORIZONTAL
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.setPadding(dp(14), dp(12), dp(10), dp(12))
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.addView(tv(title, 13f, Color.WHITE, bold = true))
+        head.addView(tv("   $tag", 9f, DIM, bold = true, mono = true))
+        col.addView(head)
+        col.addView(tv(desc, 11f, DIM).apply { setPadding(0, dp(2), 0, dp(3)) })
+        col.addView(st)
+        r.addView(col, lp(0, -2, 1f))
+        if (action != null) r.addView(btn(action, true) { click() }, lp(dp(88), dp(36)).apply { leftMargin = dp(8) })
+        return r
+    }
+
+    private fun buildOnboarding(): View {
+        val body = vbox(20, 28, 20, 32)
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.addView(ImageView(this).apply { setImageResource(R.drawable.ic_logo) }, lp(dp(40), dp(40)))
+        head.addView(tv("RIFFEX7", 18f, Color.WHITE, bold = true, spacing = 0.14f).apply { setPadding(dp(12), 0, 0, 0) })
+        body.addView(head)
+        body.addView(tv("Selamat datang di Game Space", 22f, Color.WHITE, bold = true).apply { setPadding(0, dp(18), 0, dp(6)) })
+        body.addView(
+            tv(
+                "Game Space adalah panel yang muncul otomatis saat kamu membuka game pilihanmu, " +
+                    "berisi alat untuk membuat game lebih lancar dan nyaman. Cukup diatur sekali; " +
+                    "setelah itu ia berjalan sendiri, juga setelah aplikasi ditutup atau HP dimulai ulang.",
+                13f, SOFT
+            )
+        )
+        body.addView(sectionHead("YANG BISA KAMU LAKUKAN"))
+        val feat = card().apply { setPadding(dp(16), dp(12), dp(16), dp(12)) }
+        listOf(
+            "Pantau RAM, suhu, ping, dan FPS di atas game",
+            "Mode performa dan bersihkan RAM satu ketukan",
+            "Screenshot, rekam layar, dan replay 30 detik",
+            "Jangan Ganggu, blok popup, crosshair, filter layar"
+        ).forEach { feat.addView(tv("▸  $it", 12f, SOFT).apply { setPadding(0, dp(3), 0, dp(3)) }) }
+        body.addView(feat, lp(-1, -2))
+
+        body.addView(sectionHead("IZIN YANG DIPERLUKAN"))
+        obOverlaySt = tv("", 11f, DIM, mono = true)
+        obUsageSt = tv("", 11f, DIM, mono = true)
+        obNotifSt = tv("", 11f, DIM, mono = true)
+        obBattSt = tv("", 11f, DIM, mono = true)
+        obShSt = tv("", 11f, DIM, mono = true)
+        val pc = card()
+        pc.addView(
+            obRow("Tampil di atas app lain", "WAJIB", "Agar handle dan panel bisa tampil di atas game.", obOverlaySt, "IZINKAN") {
+                startActivity(GS.fixIntent(this, "overlay"))
+            }
+        )
+        pc.addView(divider(), lp(-1, dp(1)))
+        pc.addView(
+            obRow("Akses penggunaan", "WAJIB*", "Agar aplikasi tahu game mana yang sedang dibuka. (*atau Shizuku aktif)", obUsageSt, "IZINKAN") {
+                grantUsage()
+            }
+        )
+        pc.addView(divider(), lp(-1, dp(1)))
+        pc.addView(obRow("Notifikasi", "DISARANKAN", "Menampilkan status dan peringatan bila izin dicabut.", obNotifSt, "IZINKAN") { askNotif() })
+        pc.addView(divider(), lp(-1, dp(1)))
+        pc.addView(obRow("Tanpa batasan baterai", "DISARANKAN", "Mencegah sistem menghentikan Game Space di latar.", obBattSt, "ATUR") { askBattery() })
+        pc.addView(divider(), lp(-1, dp(1)))
+        pc.addView(obRow("Shizuku", "OPSIONAL", "Untuk boost RAM, rekam layar, mode performa, dan kontrol sistem.", obShSt, "BUKA") { openShizuku() })
+        body.addView(pc, lp(-1, -2))
+
+        obFinish = btn("SELESAI & AKTIFKAN", true) { finishSetup() }
+        body.addView(obFinish, lp(-1, dp(50)).apply { topMargin = dp(22) })
+        body.addView(
+            tv("Tombol aktif setelah izin WAJIB diberikan.", 10f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) },
+            lp(-1, -2)
+        )
+        body.addView(
+            tv("LEWATI DULU", 11f, DIM, bold = true, mono = true, spacing = 0.12f).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(18), 0, dp(6))
+                setOnClickListener { obSkipped = true; onboard.visibility = View.GONE }
+            },
+            lp(-1, -2)
+        )
+        return ScrollView(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor("#15171B"), BG))
+            fitsSystemWindows = true
+            isClickable = true
+            addView(body, ViewGroup.LayoutParams(-1, -2))
+        }
+    }
+
+    private fun finishSetup() {
+        if (!Settings.canDrawOverlays(this)) {
+            toast("Izinkan 'Tampil di atas app lain' dulu.")
+            return
+        }
+        if (!Games.hasUsage(this) && !Sh.ready()) {
+            toast("Izinkan 'Akses penggunaan' atau jalankan Shizuku dulu.")
+            return
+        }
+        Store.setBool(this, "gs_setup", true)
+        Store.setBool(this, "gs", true)
+        GS.start(this)
+        Store.log(this, "GAME SPACE AKTIF (setup selesai)")
+        onboard.animate().alpha(0f).setDuration(220).withEndAction {
+            onboard.visibility = View.GONE
+            onboard.alpha = 1f
+        }.start()
+        toast("Game Space aktif otomatis.")
+        if (selGames.isEmpty()) {
+            selectTab(1)
+            toast("Pilih game kamu di daftar bawah.")
+        }
+        renderHist()
+        updateGsUi()
+    }
+
+    private fun reenableGs() {
+        if (!GS.setupDone(this)) { showOnboarding(); return }
+        val miss = GS.required(this)
+        if (miss.isNotEmpty()) { fixFirst(miss); return }
+        Store.setBool(this, "gs", true)
+        GS.start(this)
+        Store.log(this, "GAME SPACE ON")
+        renderHist()
+        updateGsUi()
+    }
+
+    private fun gsAutoToggle(on: Boolean) {
+        if (on) {
+            reenableGs()
+            gsAutoSw.isChecked = GS.enabled(this)
+        } else {
+            Store.setBool(this, "gs", false)
+            stopService(Intent(this, GameSpaceService::class.java))
+            Store.log(this, "GAME SPACE OFF")
+            renderHist()
+            toast("Game Space dinonaktifkan. Nyalakan lagi dari Setelan.")
+            updateGsUi()
+        }
+    }
+
+    private fun updateGsUi() {
+        if (!::gsStatusTv.isInitialized || !::onboard.isInitialized) return
+        val miss = GS.required(this)
+        val setup = GS.setupDone(this)
+        val on = GS.enabled(this)
+        val broken = setup && on && miss.isNotEmpty()
+
+        // Kartu status di tab GAME (tidak ada tombol aktivasi saat sudah aktif).
+        when {
+            !setup -> {
+                gsStatusTv.text = "BELUM DIKONFIGURASI"
+                gsStatusTv.setTextColor(AMBER)
+                gsStatusSub.text = "Selesaikan pengenalan dan izin agar Game Space aktif otomatis."
+                gsActBtn.text = "MULAI KONFIGURASI"
+                gsActBtn.visibility = View.VISIBLE
+                gsAct = { showOnboarding() }
+            }
+            broken -> {
+                gsStatusTv.text = "TERHENTI: IZIN KURANG"
+                gsStatusTv.setTextColor(AMBER)
+                gsStatusSub.text = miss.joinToString("\n") { "○ " + it.title }
+                gsActBtn.text = "PULIHKAN IZIN"
+                gsActBtn.visibility = View.VISIBLE
+                gsAct = { fixFirst(GS.required(this)) }
+            }
+            on -> {
+                gsStatusTv.text = "● AKTIF"
+                gsStatusTv.setTextColor(GREEN)
+                gsStatusSub.text = "Berjalan otomatis di latar, termasuk setelah aplikasi ditutup atau HP dimulai ulang."
+                gsActBtn.visibility = View.GONE
+            }
+            else -> {
+                gsStatusTv.text = "NONAKTIF"
+                gsStatusTv.setTextColor(DIM)
+                gsStatusSub.text = "Dimatikan dari Setelan."
+                gsActBtn.text = "AKTIFKAN KEMBALI"
+                gsActBtn.visibility = View.VISIBLE
+                gsAct = { reenableGs() }
+            }
+        }
+
+        // Banner peringatan bila izin dicabut.
+        if (broken) {
+            permBanner.visibility = View.VISIBLE
+            bannerTv.text = "⚠ Izin dicabut: " + miss.joinToString(", ") { it.title }
+            bannerStepsTv.text = miss[0].steps
+            bannerKey = miss.joinToString(",") { it.key }
+        } else {
+            permBanner.visibility = View.GONE
+            if (bannerKey.isNotEmpty() && on) toast("Izin pulih. Game Space aktif kembali.")
+            bannerKey = ""
+        }
+
+        // Pulihkan layanan otomatis bila seharusnya berjalan.
+        val now = System.currentTimeMillis()
+        if (setup && on && miss.none { it.key == "overlay" } && !GS.running && now - lastEnsure > 8000L) {
+            lastEnsure = now
+            GS.start(this)
+        }
+
+        // Halaman pengenalan.
+        if (onboard.visibility == View.VISIBLE) {
+            val ov = Settings.canDrawOverlays(this)
+            val us = Games.hasUsage(this)
+            val sh = Sh.ready()
+            stRow(obOverlaySt, ov, "AKTIF", "BELUM DIIZINKAN")
+            stRow(obUsageSt, us, "AKTIF", if (sh) "BELUM (Shizuku siap sebagai cadangan)" else "BELUM DIIZINKAN")
+            stRow(obNotifSt, GS.notifOk(this), "AKTIF", "BELUM")
+            stRow(obBattSt, GS.batteryOk(this), "TANPA BATASAN", "BELUM")
+            stRow(obShSt, sh, "SIAP", if (Sh.on()) "IZIN BELUM DIBERIKAN" else "TIDAK BERJALAN")
+            obFinish.alpha = if (ov && (us || sh)) 1f else 0.4f
+        }
+    }
+
     private fun accentColor(index: Int): Int = when (index) {
         1 -> Color.parseColor("#4B91F1")
         2 -> Color.parseColor("#35B887")
@@ -686,9 +1026,15 @@ class MainActivity : Activity() {
         prefCard.addView(switchRow("⌁", "Animasi antarmuka", "Transisi tab dan efek tekan yang lembut", motionSw))
         body.addView(prefCard, lp(-1, -2))
 
+        body.addView(sectionHead("GAME SPACE"))
+        val gsCard = card()
+        gsAutoSw = styledSwitch().apply { setOnClickListener { gsAutoToggle(isChecked) } }
+        gsCard.addView(switchRow("▣", "Game Space otomatis", "Berjalan sendiri di latar, juga setelah HP restart", gsAutoSw))
+        body.addView(gsCard, lp(-1, -2))
+
         body.addView(sectionHead("TENTANG"))
         val about = card().apply { setPadding(dp(16), dp(15), dp(16), dp(15)) }
-        about.addView(tv("OPTIMEZ RIFFEX7  ·  V6.0", 12f, Color.WHITE, bold = true, mono = true))
+        about.addView(tv("OPTIMEZ RIFFEX7  ·  V7.0", 12f, Color.WHITE, bold = true, mono = true))
         about.addView(tv("Game Space independen dengan kontrol game, optimasi, HUD, dan alat sistem.", 11f, DIM).apply {
             setPadding(0, dp(7), 0, 0)
         })
@@ -756,6 +1102,7 @@ class MainActivity : Activity() {
         handler.post(tick)
         renderHist()
         refreshPerms()
+        if (GS.setupDone(this) && GS.enabled(this)) GS.ensure(this)
     }
 
     override fun onPause() { handler.removeCallbacks(tick); super.onPause() }
@@ -807,6 +1154,8 @@ class MainActivity : Activity() {
         gAwakeSw.isChecked = Store.bool(this, "g_awake")
         gHudSw.isChecked = Store.bool(this, "g_hud")
         gCrossSw.isChecked = Store.bool(this, "cross")
+        gsAutoSw.isChecked = GS.enabled(this)
+        refreshPerms()
     }
 
     private fun renderHist() {

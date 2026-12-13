@@ -103,6 +103,9 @@ class GameSpaceService : Service() {
     private var pingTv: TextView? = null
     private var hzTv: TextView? = null
 
+    private var offCount = 0
+    private var pollN = 0
+    private var lastBubbleTry = 0L
     private val envLock = Any()
     private var prevZen: String? = null
     private var prevHeads: String? = null
@@ -120,7 +123,9 @@ class GameSpaceService : Service() {
     private val pollTask = object : Runnable {
         override fun run() {
             val p = try { tracker?.current() } catch (e: Throwable) { null }
-            ui.post { if (alive) onFg(p) }
+            pollN++
+            val chk = pollN % 5 == 0
+            ui.post { if (alive) { onFg(p); watchdog(chk) } }
             poll?.postDelayed(this, 2000)
         }
     }
@@ -137,26 +142,71 @@ class GameSpaceService : Service() {
     }
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
-        startFg()
-        if (!Settings.canDrawOverlays(this)) {
+        try {
+            startFg()
+        } catch (e: Throwable) {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (!Settings.canDrawOverlays(this)) {
+            GS.notifyMissing(this, GS.required(this))
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        GS.running = true
         if (!alive) {
             alive = true
             tracker = FgTracker(this)
-            if (Store.games(this).isEmpty()) {
-                notif("Pilih minimal satu game di Optimez Riff.")
-            } else if (!Games.hasUsage(this) && !Sh.ready()) {
-                notif("Akses penggunaan belum aktif. Game tidak dapat dideteksi.")
-            } else {
-                notif("Siaga. Bubble muncul saat game pilihan dibuka.")
-            }
             pollThread = HandlerThread("riff-poll").also { it.start() }
             poll = Handler(pollThread!!.looper)
             poll?.post(pollTask)
         }
+        reportState()
         return START_STICKY
+    }
+
+    // Layanan tetap hidup walau aplikasi dibersihkan dari recents.
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (Store.bool(this, "gs") && Settings.canDrawOverlays(this)) GS.scheduleRestart(this)
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun idleText(): String = when {
+        Store.games(this).isEmpty() -> "Pilih minimal satu game di Optimez Riff."
+        !Games.hasUsage(this) && !Sh.ready() -> "Akses penggunaan belum aktif. Game tidak dapat dideteksi."
+        else -> "Siaga. Game Space muncul saat game pilihan dibuka."
+    }
+
+    private fun reportState() {
+        val miss = GS.required(this)
+        if (miss.isEmpty()) GS.clearMissing(this) else GS.notifyMissing(this, miss)
+        if (curGame == null) notif(idleText())
+    }
+
+    // Dipanggil tiap 2 dtk: pastikan handle tetap terpasang, dan cek izin tiap ~10 dtk.
+    private fun watchdog(checkPerms: Boolean) {
+        if (checkPerms) {
+            if (!Settings.canDrawOverlays(this)) { onPermLost(); return }
+            val miss = GS.required(this)
+            if (miss.isEmpty()) GS.clearMissing(this) else GS.notifyMissing(this, miss)
+            if (curGame == null) notif(idleText())
+        }
+        val b = bubble
+        if (curGame != null && (b == null || !b.isAttachedToWindow)) {
+            val now = System.currentTimeMillis()
+            if (now - lastBubbleTry > 6000L && Settings.canDrawOverlays(this)) {
+                lastBubbleTry = now
+                bubble = null
+                bubbleLp = null
+                addBubble()
+            }
+        }
+    }
+
+    private fun onPermLost() {
+        if (curGame != null) exit()
+        GS.notifyMissing(this, GS.required(this))
+        stopSelf()
     }
 
     override fun onConfigurationChanged(c: Configuration) {
@@ -167,6 +217,7 @@ class GameSpaceService : Service() {
 
     override fun onDestroy() {
         alive = false
+        GS.running = false
         poll?.removeCallbacksAndMessages(null)
         pollThread?.quitSafely()
         ui.removeCallbacksAndMessages(null)
@@ -176,6 +227,7 @@ class GameSpaceService : Service() {
         bubble?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
         cross?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
         hud?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
+        clearExtras()
         panel = null; bubble = null; cross = null; hud = null
         super.onDestroy()
     }
@@ -250,11 +302,28 @@ class GameSpaceService : Service() {
         if (v != null && v.matches(Regex("\\d+"))) v else d
 
     // ================= Deteksi game =================
+    private fun imePackage(): String = try {
+        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore("/") ?: ""
+    } catch (e: Throwable) { "" }
+
+    // Paket sementara (bayangan sistem, keyboard, dialog izin) tidak dianggap meninggalkan game.
+    private fun isTransient(pkg: String): Boolean =
+        pkg == "com.android.systemui" || pkg == "android" ||
+            pkg.contains("permissioncontroller") || pkg == imePackage()
+
     private fun onFg(pkg: String?) {
         if (pkg == null) return
         if (pkg in Store.games(this)) {
+            offCount = 0
             if (curGame != pkg) enter(pkg)
-        } else if (curGame != null) {
+            return
+        }
+        if (curGame == null) return
+        if (isTransient(pkg)) return
+        // Keluar hanya jika bukan-game bertahan >= 2 siklus (~4 dtk), supaya tidak berkedip.
+        offCount++
+        if (offCount >= 2) {
+            offCount = 0
             exit()
         }
     }
@@ -264,7 +333,10 @@ class GameSpaceService : Service() {
         curGame = pkg
         curName = labelOf(pkg)
         sessionStart = System.currentTimeMillis()
+        offCount = 0
+        applyGesture(Store.bool(this, "g_gest"))
         addBubble()
+        applyFilter(Store.int(this, "g_filter", 0))
         applyCross(Store.bool(this, "cross"))
         applyHud(Store.bool(this, "g_hud"))
         applyEnv()
@@ -281,9 +353,10 @@ class GameSpaceService : Service() {
         removeBubble()
         applyCross(false)
         applyHud(false)
+        clearExtras()
         restoreEnv()
         ui.removeCallbacks(tick)
-        notif("Siaga. Bubble muncul otomatis saat game dibuka.")
+        notif(idleText())
         toast("Game Space ditutup. Sesi $mins menit")
     }
 
@@ -303,16 +376,18 @@ class GameSpaceService : Service() {
 
     // ================= Lingkungan game (DND, popup, layar) =================
     private fun applyEnv() {
+        val calls = Store.bool(this, "g_calls")
         val dnd = Store.bool(this, "g_dnd")
+        val zen = if (calls) "2" else if (dnd) "1" else null
         val heads = Store.bool(this, "g_heads", true)
         thread {
             synchronized(envLock) {
                 if (!Sh.ready()) return@thread
-                if (dnd && !appliedDnd) {
+                if (zen != null) {
                     if (prevZen == null) prevZen = Sh.run("settings get global zen_mode").second
-                    Sh.ok("settings put global zen_mode 1")
+                    Sh.ok("settings put global zen_mode $zen")
                     appliedDnd = true
-                } else if (!dnd && appliedDnd) {
+                } else if (appliedDnd) {
                     Sh.ok("settings put global zen_mode " + backVal(prevZen, "0"))
                     appliedDnd = false
                 }
