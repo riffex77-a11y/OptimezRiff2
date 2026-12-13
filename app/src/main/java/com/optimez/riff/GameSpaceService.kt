@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -28,6 +29,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -66,6 +70,26 @@ class GameSpaceService : Service() {
     private var panel: View? = null
     private var cross: View? = null
     private var hud: TextView? = null
+
+    // State and views used by bubble, overlays, floating window, and monitor panel.
+    private var barAnim: ValueAnimator? = null
+    private var filterV: View? = null
+    private var gestL: View? = null
+    private var gestR: View? = null
+    private var floatWeb: WebView? = null
+    private var floatV: View? = null
+    private var replayOn = false
+
+    private var infoTv: TextView? = null
+    private var fpsTv: TextView? = null
+    private var cpuTv: TextView? = null
+    private var tempGraph: LineGraph? = null
+    private var pingGraph: LineGraph? = null
+    private var lastFps = "--"
+
+    private var wrapV: View? = null
+    private var wrapDX = 0f
+    private var wrapDY = 0f
 
     private var subTv: TextView? = null
     private var ramTv: TextView? = null
