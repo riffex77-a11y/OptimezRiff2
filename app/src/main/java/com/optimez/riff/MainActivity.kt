@@ -907,8 +907,21 @@ class MainActivity : Activity() {
             ) {
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
             }
-            if (selGames.isEmpty()) toast("Pilih minimal satu game di daftar bawah.")
-            else if (!Games.hasUsage(this) && !Sh.ready()) toast("Beri izin 'Akses penggunaan' agar game terdeteksi.")
+            if (selGames.isEmpty()) {
+                gsSw.isChecked = false
+                toast("Pilih minimal satu game di daftar bawah sebelum mengaktifkan Game Space.")
+                return
+            }
+            if (!Games.hasUsage(this) && !Sh.ready()) {
+                gsSw.isChecked = false
+                toast("Izin Akses penggunaan diperlukan agar game dapat dideteksi.")
+                try {
+                    startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                } catch (_: Throwable) {
+                    toast("Buka Pengaturan > Akses khusus aplikasi > Akses penggunaan.")
+                }
+                return
+            }
             Store.setBool(this, "gs", true)
             val i = Intent(this, GameSpaceService::class.java)
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)

@@ -139,6 +139,13 @@ class GameSpaceService : Service() {
         if (!alive) {
             alive = true
             tracker = FgTracker(this)
+            if (Store.games(this).isEmpty()) {
+                notif("Pilih minimal satu game di Optimez Riff.")
+            } else if (!Games.hasUsage(this) && !Sh.ready()) {
+                notif("Akses penggunaan belum aktif. Game tidak dapat dideteksi.")
+            } else {
+                notif("Siaga. Bubble muncul saat game pilihan dibuka.")
+            }
             pollThread = HandlerThread("riff-poll").also { it.start() }
             poll = Handler(pollThread!!.looper)
             poll?.post(pollTask)
@@ -385,9 +392,16 @@ class GameSpaceService : Service() {
             }
             true
         }
-        wm.addView(tab, lp)
-        bubble = tab
-        bubbleLp = lp
+        try {
+            wm.addView(tab, lp)
+            bubble = tab
+            bubbleLp = lp
+        } catch (e: Throwable) {
+            bubble = null
+            bubbleLp = null
+            notif("Bubble gagal ditampilkan: ${e.message ?: "izin overlay / sistem"}")
+            return
+        }
         applyAwake()
         ui.postDelayed(fadeTask, 3000)
     }
