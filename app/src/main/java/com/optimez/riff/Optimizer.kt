@@ -312,7 +312,7 @@ object Optimizer {
         }
         onProgress(0.90f, "Game Mode selesai")
 
-        // 7. Refresh rate & profil sentuhan sesuai pilihan di tab BOOST / Setelan
+        // 7. Refresh rate & profil sentuhan sesuai pilihan di bagian PENYETELAN halaman GAME
         try {
             onStep(P, St.RUN, "Menerapkan profil...")
             onProgress(0.92f, "Refresh rate & sentuhan")
