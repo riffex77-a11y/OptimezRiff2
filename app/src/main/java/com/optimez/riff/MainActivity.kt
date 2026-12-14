@@ -1612,6 +1612,55 @@ class MainActivity : Activity() {
         else -> Color.parseColor("#E0444E")
     }
 
+    // Laporan diagnostik hanya memuat spesifikasi umum dan status fitur; tidak mengumpulkan data pribadi.
+    @Suppress("DEPRECATION")
+    private fun diagnosticReport(): String {
+        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val tempRaw = battery?.getIntExtra("temperature", 0) ?: 0
+        val level = battery?.getIntExtra("level", -1) ?: -1
+        val scale = battery?.getIntExtra("scale", 100) ?: 100
+        val batteryPct = if (level >= 0 && scale > 0) (level * 100 / scale) else -1
+        val total = Act.totalMb(this)
+        val free = Act.freeMb(this)
+        val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "12.0" } catch (_: Throwable) { "12.0" }
+        return buildString {
+            appendLine("OPTIMEZ RIFF — LAPORAN DIAGNOSTIK")
+            appendLine("Versi aplikasi: $version")
+            appendLine("Perangkat: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            appendLine("RAM: ${free} MB tersedia / ${total} MB total")
+            appendLine("Baterai: ${if (batteryPct >= 0) "$batteryPct%" else "tidak tersedia"}")
+            appendLine("Suhu baterai: ${if (tempRaw > 0) String.format(Locale.US, "%.1f°C", tempRaw / 10f) else "tidak tersedia"}")
+            appendLine("Shizuku: ${if (Sh.ready()) "aktif dan diizinkan" else "belum siap"}")
+            appendLine("Game tersimpan: ${Store.games(this@MainActivity).size}")
+            appendLine("Waktu laporan: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())}")
+            appendLine()
+            appendLine("Catatan: laporan ini tidak berisi IMEI, nomor telepon, akun, atau daftar aplikasi pribadi.")
+        }
+    }
+
+    private fun shareDiagnosticReport() {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Laporan diagnostik OptimezRiff")
+            putExtra(Intent.EXTRA_TEXT, diagnosticReport())
+        }
+        startActivity(Intent.createChooser(send, "Bagikan laporan diagnostik"))
+    }
+
+    private fun confirmResetPreferences() {
+        AlertDialog.Builder(this)
+            .setTitle("Reset preferensi aplikasi?")
+            .setMessage("Warna, tampilan, dan preferensi OptimezRiff akan kembali ke bawaan. Daftar game dan perubahan sistem Android tidak dihapus atau diubah.")
+            .setNegativeButton("BATAL", null)
+            .setPositiveButton("RESET") { _, _ ->
+                getSharedPreferences("riff", Context.MODE_PRIVATE).edit()
+                    .remove("accent").remove("amoled").remove("motion").apply()
+                recreate()
+            }
+            .show()
+    }
+
     private fun buildSettingsPage(): View {
         val body = vbox(16, 8, 16, 28)
         body.addView(pageHeader("PENGATURAN", "Atur tampilan dan pengalaman bermainmu"))
@@ -1671,9 +1720,20 @@ class MainActivity : Activity() {
         gsCard.addView(switchRow("▣", "Game Space & terapkan otomatis", "Berjalan sendiri di latar dan memasang ulang profil setelah HP restart", gsAutoSw))
         body.addView(gsCard, lp(-1, -2))
 
+        body.addView(sectionHead("TOOLS & PEMULIHAN"))
+        val toolsCard = card().apply { setPadding(dp(14), dp(14), dp(14), dp(14)) }
+        toolsCard.addView(tv("LAPORAN DIAGNOSTIK", 11f, Color.WHITE, bold = true, mono = true))
+        toolsCard.addView(tv("Bagikan ringkasan spesifikasi dan status aplikasi untuk membantu pemeriksaan masalah.", 10f, DIM).apply { setPadding(0, dp(5), 0, dp(10)) })
+        toolsCard.addView(btn("BUAT & BAGIKAN LAPORAN", true) { shareDiagnosticReport() }, lp(-1, dp(42)))
+        toolsCard.addView(View(this).apply { setBackgroundColor(LINE) }, lp(-1, dp(1)).apply { topMargin = dp(12); bottomMargin = dp(10) })
+        toolsCard.addView(tv("RESET PREFERENSI", 11f, Color.WHITE, bold = true, mono = true))
+        toolsCard.addView(tv("Kembalikan warna dan preferensi tampilan ke bawaan tanpa menghapus game atau mengubah setelan sistem.", 10f, DIM).apply { setPadding(0, dp(5), 0, dp(10)) })
+        toolsCard.addView(btn("RESET PREFERENSI APLIKASI", false) { confirmResetPreferences() }, lp(-1, dp(42)))
+        body.addView(toolsCard, lp(-1, -2))
+
         body.addView(sectionHead("TENTANG"))
         val about = card().apply { setPadding(dp(16), dp(15), dp(16), dp(15)) }
-        about.addView(tv("OPTIMEZ RIFFEX7  ·  V11.0 OUROBOROS", 12f, Color.WHITE, bold = true, mono = true))
+        about.addView(tv("OPTIMEZ RIFFEX7  ·  V12.0 TITAN", 12f, Color.WHITE, bold = true, mono = true))
         about.addView(tv("Game Space independen dengan kontrol game, optimasi, HUD, dan alat sistem.", 11f, DIM).apply {
             setPadding(0, dp(7), 0, 0)
         })
