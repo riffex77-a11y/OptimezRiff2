@@ -21,6 +21,8 @@ import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -40,13 +42,13 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
-    private val BG = Color.parseColor("#0A0A0F")
-    private val CARD = Color.parseColor("#13131A")
-    private val TILE = Color.parseColor("#1A1A24")
-    private val LINE = Color.parseColor("#26262F")
-    private val RED = Color.parseColor("#FF3B3B")
-    private val DIM = Color.parseColor("#8B8B98")
-    private val SOFT = Color.parseColor("#B8B8C4")
+    private val BG = Color.parseColor("#111214")
+    private val CARD = Color.parseColor("#191B1F")
+    private val TILE = Color.parseColor("#22252A")
+    private val LINE = Color.parseColor("#30343A")
+    private var RED = Color.parseColor("#E0444E")
+    private val DIM = Color.parseColor("#96999F")
+    private val SOFT = Color.parseColor("#C4C5C7")
     private val GREEN = Color.parseColor("#3DDC97")
     private val AMBER = Color.parseColor("#FFA93B")
 
@@ -54,17 +56,9 @@ class MainActivity : Activity() {
     private lateinit var pillDot: View
     private lateinit var pillTv: TextView
 
-    // boost page
-    private lateinit var boostView: BoostView
+    // v8: penyetelan (dulu halaman BOOST, kini digabung ke halaman GAME)
     private lateinit var modeChips: Chips
     private lateinit var modeDescTv: TextView
-    private lateinit var ramVal: TextView
-    private lateinit var ramMeter: Meter
-    private lateinit var tempVal: TextView
-    private lateinit var tempMeter: Meter
-    private lateinit var hzVal: TextView
-    private lateinit var pingVal: TextView
-    private lateinit var resultTv: TextView
     private lateinit var touchChips: Chips
     private lateinit var hzChips: Chips
     private lateinit var autoSw: Switch
@@ -79,6 +73,11 @@ class MainActivity : Activity() {
     private lateinit var gAwakeSw: Switch
     private lateinit var gHudSw: Switch
     private lateinit var gCrossSw: Switch
+    private lateinit var gPreSw: Switch
+    private lateinit var tPing: InfoTile
+    private lateinit var tBat: InfoTile
+    private lateinit var hzNowTv: TextView
+    private var pendingLaunch: String? = null
     private lateinit var permOverlay: TextView
     private lateinit var permUsage: TextView
     private lateinit var permShizuku: TextView
@@ -86,13 +85,79 @@ class MainActivity : Activity() {
     private lateinit var listHolder: LinearLayout
 
     // record page
-    private lateinit var recTv: TextView
     private lateinit var recBtn: TextView
 
     // terminal page
     private lateinit var termIn: EditText
     private lateinit var termOut: TextView
     private lateinit var termScroll: ScrollView
+
+    // v7: pengenalan, izin, status Game Space
+    private lateinit var permBanner: LinearLayout
+    private lateinit var bannerTv: TextView
+    private lateinit var bannerStepsTv: TextView
+    private lateinit var onboard: View
+    private lateinit var obOverlaySt: TextView
+    private lateinit var obUsageSt: TextView
+    private lateinit var obNotifSt: TextView
+    private lateinit var obBattSt: TextView
+    private lateinit var obShSt: TextView
+    private lateinit var obFinish: TextView
+    private lateinit var gsStatusTv: TextView
+    private lateinit var gsStatusSub: TextView
+    private lateinit var gsActBtn: TextView
+    private lateinit var gsAutoSw: Switch
+    private lateinit var permNotif: TextView
+    private lateinit var permBatt: TextView
+    private lateinit var permHead: View
+    private lateinit var permCard: View
+    private lateinit var obHead: View
+    private lateinit var obCard: View
+    private lateinit var obAllOk: TextView
+    private val permBoxes = HashMap<String, View>()
+    private val obBoxes = HashMap<String, View>()
+    private var obSkipped = false
+    private var bannerKey = ""
+
+    // v7.2: layar utama Game Space (carousel, OPTIMIZE NOW, info perangkat)
+    private lateinit var gsPillDot: View
+    private lateinit var gsPillTv: TextView
+    private lateinit var carousel: GameCarousel
+    private lateinit var carDots: CarouselDots
+    private lateinit var carName: TextView
+    private lateinit var carSub: TextView
+    private lateinit var carCount: TextView
+    private lateinit var carEmpty: TextView
+    private lateinit var carBody: View
+    private lateinit var optBtn: OptimizeButton
+    private lateinit var scoreRing: ScoreRing
+    private lateinit var weekBars: WeekBars
+    private lateinit var playTotal: TextView
+    private lateinit var playWeek: TextView
+    private lateinit var playTop: TextView
+    private lateinit var scoreTitle: TextView
+    private lateinit var scoreSub: TextView
+    private lateinit var scoreFactors: TextView
+    private var scoreBase = -1
+    private var scoreNow = -1
+    private lateinit var optStatus: TextView
+    private val optRows = ArrayList<FeatureRow>()
+    private lateinit var tFps: InfoTile
+    private lateinit var tRam: InfoTile
+    private lateinit var tTmp: InfoTile
+    private lateinit var tSto: InfoTile
+    private var allApps: List<AppItem> = emptyList()
+    private val iconMap = HashMap<String, Drawable?>()
+    private var curPkg: String? = null
+    private var curName = ""
+    private var carTotal = 0
+    private var optimizing = false
+    private var fpsBusy = false
+    private var curTab = 0
+
+    // v6 personalization
+    private lateinit var accentInfo: TextView
+    private lateinit var motionSw: Switch
 
     private val pages = ArrayList<View>()
     private val tabIcons = ArrayList<TextView>()
@@ -102,8 +167,6 @@ class MainActivity : Activity() {
     private val selGames = HashSet<String>()
     private val rowViews = ArrayList<Pair<AppItem, View>>()
 
-    private var boosting = false
-    private var doneUntil = 0L
     private var compiling = false
     private var pendingAct: (() -> Unit)? = null
     private val perm = "android.permission.WRITE_SECURE_SETTINGS"
@@ -111,7 +174,31 @@ class MainActivity : Activity() {
     private val tick = object : Runnable {
         override fun run() {
             refresh(); pingOnce()
+            if (curTab == 0) refreshRec()
             handler.postDelayed(this, 4000)
+        }
+    }
+
+    private val permTick = object : Runnable {
+        override fun run() {
+            refreshPerms()
+            handler.postDelayed(this, 2000)
+        }
+    }
+
+    private val homeTick = object : Runnable {
+        override fun run() {
+            refreshHome()
+            handler.postDelayed(this, 2000)
+        }
+    }
+
+    private val optReset = Runnable {
+        if (!optimizing && ::optBtn.isInitialized) {
+            optBtn.state = OptimizeButton.IDLE
+            optBtn.text = "OPTIMIZE NOW"
+            optBtn.target = 0f
+            optStatus.text = optIdleText()
         }
     }
 
@@ -150,13 +237,44 @@ class MainActivity : Activity() {
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = rr(CARD, LINE, 18)
+        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#1C1F24"), CARD)).apply {
+            cornerRadius = dp(18).toFloat()
+            setStroke(dp(1), LINE)
+        }
     }
 
     private fun divider() = View(this).apply { setBackgroundColor(LINE) }
 
     private fun sectionHead(t: String) = tv(t, 10f, DIM, mono = true, spacing = 0.15f).apply {
         setPadding(dp(4), dp(22), 0, dp(8))
+    }
+
+    // Bagian yang bisa dilipat; status buka/tutup diingat.
+    private fun collapsible(title: String, key: String, defOpen: Boolean, content: View): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(22), dp(4), dp(8))
+        }
+        val arrow = tv("", 12f, DIM, bold = true)
+        head.addView(tv(title, 10f, DIM, mono = true, spacing = 0.15f), lp(0, -2, 1f))
+        head.addView(arrow)
+        var open = Store.bool(this, key, defOpen)
+        fun render() {
+            content.visibility = if (open) View.VISIBLE else View.GONE
+            arrow.text = if (open) "▾" else "▸"
+        }
+        head.setOnClickListener {
+            open = !open
+            Store.setBool(this, key, open)
+            render()
+        }
+        render()
+        box.addView(head, lp(-1, -2))
+        box.addView(content, lp(-1, -2))
+        return box
     }
 
     private fun fx(v: View) {
@@ -239,13 +357,15 @@ class MainActivity : Activity() {
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
         Shizuku.addRequestPermissionResultListener(permListener)
+        RED = accentColor(Store.int(this, "accent", 0))
         window.statusBarColor = BG
         window.navigationBarColor = BG
         selGames.addAll(Store.games(this))
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(BG)
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#15171B"), BG))
             fitsSystemWindows = true
         }
 
@@ -276,12 +396,25 @@ class MainActivity : Activity() {
         top.addView(pill)
         root.addView(top, lp(-1, -2))
 
+        // ----- Banner izin dicabut -----
+        permBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rr(Color.parseColor("#33FFA93B"), AMBER, 14)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            visibility = View.GONE
+        }
+        bannerTv = tv("", 12f, Color.WHITE, bold = true)
+        bannerStepsTv = tv("", 10f, SOFT).apply { setPadding(0, dp(4), 0, dp(8)) }
+        permBanner.addView(bannerTv)
+        permBanner.addView(bannerStepsTv)
+        permBanner.addView(btn("PULIHKAN IZIN", true) { fixFirst(GS.required(this)) }, lp(-1, dp(38)))
+        root.addView(permBanner, lp(-1, -2).apply { setMargins(dp(16), 0, dp(16), dp(6)) })
+
         // ----- Pages -----
         val content = FrameLayout(this)
-        pages.add(buildBoostPage())
         pages.add(buildGamePage())
-        pages.add(buildRecordPage())
         pages.add(buildTerminalPage())
+        pages.add(buildSettingsPage())
         pages.forEach { content.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         root.addView(content, lp(-1, 0, 1f))
 
@@ -291,7 +424,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(BG)
         }
-        val navs = listOf("⚡" to "BOOST", "🎮" to "GAME", "⏺" to "REKAM", ">_" to "TERMINAL")
+        val navs = listOf("▣" to "GAME", ">_" to "TERMINAL", "⚙" to "SETELAN")
         navs.forEachIndexed { i, n ->
             val col = LinearLayout(this)
             col.orientation = LinearLayout.VERTICAL
@@ -309,144 +442,78 @@ class MainActivity : Activity() {
         }
         root.addView(bar, lp(-1, -2))
 
-        setContentView(root)
+        // Pengguna lama yang sudah aktif dan izinnya lengkap tidak perlu pengenalan ulang.
+        if (!GS.setupDone(this) && GS.enabled(this) && GS.required(this).isEmpty()) Store.setBool(this, "gs_setup", true)
+        val frame = FrameLayout(this)
+        frame.addView(root, FrameLayout.LayoutParams(-1, -1))
+        onboard = buildOnboarding()
+        frame.addView(onboard, FrameLayout.LayoutParams(-1, -1))
+        onboard.visibility = if (GS.setupDone(this)) View.GONE else View.VISIBLE
+        setContentView(frame)
         selectTab(0)
         renderHist()
         loadGames()
     }
 
     private fun selectTab(i: Int) {
-        pages.forEachIndexed { k, p -> p.visibility = if (k == i) View.VISIBLE else View.GONE }
+        curTab = i
+        handler.removeCallbacks(homeTick)
+        if (i == 0) handler.post(homeTick)
+        pages.forEachIndexed { k, p ->
+            if (k == i) {
+                p.visibility = View.VISIBLE
+                if (Store.bool(this, "motion", true)) {
+                    p.alpha = 0f
+                    p.translationY = dp(8).toFloat()
+                    p.animate().alpha(1f).translationY(0f).setDuration(190).start()
+                    if (i == 0) ((p as? ViewGroup)?.getChildAt(0) as? ViewGroup)?.let { Fx.cascade(it) }
+                }
+            } else p.visibility = View.GONE
+        }
         tabLabels.forEachIndexed { k, t -> t.setTextColor(if (k == i) Color.WHITE else DIM) }
         tabIcons.forEachIndexed { k, t -> t.setTextColor(if (k == i) RED else DIM) }
         tabBars.forEachIndexed { k, b -> b.background = if (k == i) rr(RED, 0, 2) else null }
-        if (i == 2) refreshRec()
-        if (i == 1) refreshPerms()
-    }
-
-    // ================= PAGE: BOOST =================
-    private fun miniCard(name: String, v: TextView, m: Meter?): LinearLayout = card().apply {
-        setPadding(dp(14), dp(12), dp(14), dp(12))
-        addView(tv(name, 10f, DIM, mono = true, spacing = 0.12f))
-        v.apply { textSize = 20f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(4), 0, dp(6)) }
-        addView(v)
-        if (m != null) addView(m, lp(-1, dp(5)))
-    }
-
-    private fun buildBoostPage(): View {
-        val body = vbox(16, 8, 16, 24)
-
-        boostView = BoostView(this)
-        boostView.setOnClickListener { fx(it); doBoost() }
-        body.addView(boostView, lp(dp(240), dp(240)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-
-        // ----- Mode -----
-        body.addView(sectionHead("MODE BOOST"))
-        val mc = card().apply { setPadding(dp(14), dp(14), dp(14), dp(14)) }
-        modeChips = Chips(Act.modeNames, Store.int(this, "mode", 1)) { i ->
-            Store.setInt(this, "mode", i)
-            modeChips.set(i)
-            modeDescTv.text = Act.modeDesc[i]
-        }
-        mc.addView(modeChips.row)
-        modeDescTv = tv(Act.modeDesc[Store.int(this, "mode", 1)], 11f, DIM).apply { setPadding(0, dp(10), 0, 0) }
-        mc.addView(modeDescTv)
-        body.addView(mc, lp(-1, -2))
-
-        // ----- Statistik -----
-        body.addView(sectionHead("STATUS PERANGKAT"))
-        ramVal = TextView(this); tempVal = TextView(this); hzVal = TextView(this); pingVal = TextView(this)
-        ramMeter = Meter(this); tempMeter = Meter(this)
-        val r1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        r1.addView(miniCard("RAM BEBAS", ramVal, ramMeter), lp(0, -2, 1f).apply { rightMargin = dp(6) })
-        r1.addView(miniCard("SUHU", tempVal, tempMeter), lp(0, -2, 1f).apply { leftMargin = dp(6) })
-        body.addView(r1, lp(-1, -2))
-        val r2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        r2.addView(miniCard("LAYAR", hzVal, null), lp(0, -2, 1f).apply { rightMargin = dp(6) })
-        r2.addView(miniCard("PING", pingVal, null), lp(0, -2, 1f).apply { leftMargin = dp(6) })
-        body.addView(r2, lp(-1, -2).apply { topMargin = dp(12) })
-
-        // ----- Hasil terakhir -----
-        body.addView(sectionHead("HASIL TERAKHIR"))
-        val rc = card()
-        resultTv = tv(Store.str(this, "last", "Belum ada boost. Ketuk lingkaran di atas."), 12f, SOFT, mono = true)
-            .apply { setPadding(dp(14), dp(14), dp(14), dp(14)) }
-        rc.addView(resultTv)
-        rc.addView(divider(), lp(-1, dp(1)))
-        val rrow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-        }
-        rrow.addView(btn("KEMBALIKAN KE NORMAL", false) { doRestore() }, lp(-1, dp(42), 1f))
-        rc.addView(rrow)
-        body.addView(rc, lp(-1, -2))
-
-        // ----- Tuning -----
-        body.addView(sectionHead("TUNING SENTUHAN"))
-        val tc = card().apply { setPadding(dp(14), dp(14), dp(14), dp(14)) }
-        touchChips = Chips(Act.touchNames, Store.int(this, "tp", 0)) { i -> setTouch(i) }
-        tc.addView(touchChips.row)
-        tc.addView(tv(
-            "Seimbang: tahan-lama 300 ms. Agresif: 250 ms + sensitivitas tinggi (jika didukung HP). " +
-                "Tidak diturunkan lebih rendah agar tap pelan tidak terbaca tahan-lama.",
-            11f, DIM
-        ).apply { setPadding(0, dp(10), 0, 0) })
-        body.addView(tc, lp(-1, -2))
-
-        body.addView(sectionHead("REFRESH RATE"))
-        val hc = card().apply { setPadding(dp(14), dp(14), dp(14), dp(14)) }
-        val hzIdx = Act.hzList.indexOf(Store.int(this, "hz", 0)).coerceAtLeast(0)
-        hzChips = Chips(Act.hzList.map { Act.hzLabel(it) }, hzIdx) { i -> setHz(Act.hzList[i]) }
-        hc.addView(hzChips.row)
-        body.addView(hc, lp(-1, -2))
-
-        body.addView(sectionHead("OTOMATIS"))
-        val ac = card()
-        autoSw = styledSwitch().apply { setOnClickListener { toggleAuto(isChecked) } }
-        ac.addView(switchRow("↻", "Terapkan otomatis", "Pasang ulang setelah HP restart", autoSw))
-        body.addView(ac, lp(-1, -2))
-
-        // ----- Tools -----
-        body.addView(sectionHead("TOOLS LANJUTAN"))
-        val tools = card()
-        toolTv = tv("Siap.", 12f, SOFT, mono = true).apply { setPadding(dp(14), dp(14), dp(14), dp(10)) }
-        tools.addView(toolTv)
-        val tr = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(10), 0, dp(10), dp(12))
-        }
-        tr.addView(btn("OPTIMASI APP", false) { compileApps() }, lp(0, dp(44), 1f).apply { rightMargin = dp(4) })
-        tr.addView(btn("BERSIHKAN CACHE", false) { cleanCache() }, lp(0, dp(44), 1f).apply { leftMargin = dp(4) })
-        tools.addView(tr)
-        body.addView(tools, lp(-1, -2))
-
-        // ----- Riwayat -----
-        body.addView(sectionHead("RIWAYAT AKTIVITAS"))
-        val hp = card()
-        histTv = tv("", 11f, SOFT, mono = true).apply { setPadding(dp(14), dp(12), dp(14), dp(12)) }
-        hp.addView(histTv)
-        body.addView(hp, lp(-1, -2))
-
-        return ScrollView(this).apply { addView(body, ViewGroup.LayoutParams(-1, -2)) }
+        if (i == 0) { refreshRec(); refreshPerms() }
+        if (i == 2 && ::motionSw.isInitialized) motionSw.isChecked = Store.bool(this, "motion", true)
     }
 
     // ================= PAGE: GAME =================
     private fun buildGamePage(): View {
         val body = vbox(16, 8, 16, 24)
-        body.addView(pageHeader("GAME SPACE", "Bubble muncul otomatis hanya saat game pilihanmu dibuka"))
+        body.addView(buildGsHeader(), lp(-1, -2))
+        body.addView(buildHero(), lp(-1, -2))
+        body.addView(buildScoreCard(), lp(-1, -2).apply { topMargin = dp(14) })
+        body.addView(buildOptimizeCard(), lp(-1, -2).apply { topMargin = dp(14) })
+        body.addView(sectionHead("STATUS PERANGKAT"))
+        body.addView(buildInfoGrid(), lp(-1, -2))
+        body.addView(sectionHead("PENYETELAN"))
+        body.addView(buildTuneCard(), lp(-1, -2))
+        body.addView(sectionHead("AKSES CEPAT"))
+        body.addView(buildQuickCard(), lp(-1, -2))
+        body.addView(sectionHead("AKTIVITAS BERMAIN"))
+        body.addView(buildPlayCard(), lp(-1, -2))
+        body.addView(sectionHead("STATUS GAME SPACE"))
 
-        val main = card()
-        gsSw = styledSwitch().apply { setOnClickListener { toggleGs(isChecked) } }
-        main.addView(switchRow("🎮", "Aktifkan Game Space", "Siaga di latar, muncul saat game dibuka", gsSw))
+        gsSw = styledSwitch()   // tidak ditampilkan lagi; dipertahankan untuk logika lama
+        val main = card().apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }
+        gsStatusTv = tv("", 14f, Color.WHITE, bold = true, spacing = 0.06f)
+        gsStatusSub = tv("", 11f, DIM).apply { setPadding(0, dp(4), 0, 0) }
+        gsActBtn = btn("AKTIFKAN KEMBALI", true) { gsAct() }
+        main.addView(gsStatusTv)
+        main.addView(gsStatusSub)
+        main.addView(gsActBtn, lp(-1, dp(42)).apply { topMargin = dp(12) })
         body.addView(main, lp(-1, -2))
 
         // ----- Izin -----
-        body.addView(sectionHead("IZIN YANG DIBUTUHKAN"))
+        permHead = sectionHead("IZIN YANG DIBUTUHKAN")
+        body.addView(permHead)
         val pc = card()
         permOverlay = tv("", 11f, DIM, mono = true)
         permUsage = tv("", 11f, DIM, mono = true)
         permShizuku = tv("", 11f, DIM, mono = true)
-        fun permRow(name: String, status: TextView, action: String?, click: () -> Unit): LinearLayout {
+        permNotif = tv("", 11f, DIM, mono = true)
+        permBatt = tv("", 11f, DIM, mono = true)
+        fun permRow(key: String, name: String, status: TextView, action: String?, click: () -> Unit): LinearLayout {
             val r = LinearLayout(this)
             r.orientation = LinearLayout.HORIZONTAL
             r.gravity = Gravity.CENTER_VERTICAL
@@ -457,19 +524,24 @@ class MainActivity : Activity() {
             col.addView(status)
             r.addView(col, lp(0, -2, 1f))
             if (action != null) r.addView(btn(action, true) { click() }, lp(dp(96), dp(36)))
-            return r
+            val box = LinearLayout(this)
+            box.orientation = LinearLayout.VERTICAL
+            box.addView(r)
+            box.addView(divider(), lp(-1, dp(1)))
+            permBoxes[key] = box
+            return box
         }
-        pc.addView(permRow("Tampil di atas app lain", permOverlay, "IZINKAN") {
+        pc.addView(permRow("overlay", "Tampil di atas app lain", permOverlay, "IZINKAN") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
-        pc.addView(divider(), lp(-1, dp(1)))
-        pc.addView(permRow("Deteksi game (Akses penggunaan)", permUsage, "IZINKAN") { grantUsage() })
-        pc.addView(divider(), lp(-1, dp(1)))
-        pc.addView(permRow("Shizuku", permShizuku, null) {})
+        pc.addView(permRow("usage", "Deteksi game (Akses penggunaan)", permUsage, "IZINKAN") { grantUsage() })
+        pc.addView(permRow("notif", "Notifikasi", permNotif, "IZINKAN") { askNotif() })
+        pc.addView(permRow("batt", "Tanpa batasan baterai", permBatt, "ATUR") { askBattery() })
+        pc.addView(permRow("shizuku", "Shizuku", permShizuku, null) {})
         body.addView(pc, lp(-1, -2))
+        permCard = pc
 
         // ----- Opsi -----
-        body.addView(sectionHead("OPSI SAAT BERMAIN"))
         val oc = card()
         gAutoSw = styledSwitch().apply { setOnClickListener { Store.setBool(this@MainActivity, "g_auto", isChecked) } }
         gHeadsSw = styledSwitch().apply { setOnClickListener { Store.setBool(this@MainActivity, "g_heads", isChecked) } }
@@ -477,23 +549,26 @@ class MainActivity : Activity() {
         gAwakeSw = styledSwitch().apply { setOnClickListener { Store.setBool(this@MainActivity, "g_awake", isChecked) } }
         gHudSw = styledSwitch().apply { setOnClickListener { Store.setBool(this@MainActivity, "g_hud", isChecked) } }
         gCrossSw = styledSwitch().apply { setOnClickListener { Store.setBool(this@MainActivity, "cross", isChecked) } }
-        oc.addView(switchRow("⚡", "Auto-boost", "Bersihkan RAM + mode performa saat game dibuka", gAutoSw))
+        gPreSw = styledSwitch().apply { setOnClickListener { Store.setBool(this@MainActivity, "pre_opt", isChecked) } }
+        oc.addView(switchRow("↯", "Auto-boost", "Bersihkan RAM + mode performa saat game dibuka", gAutoSw))
         oc.addView(divider(), lp(-1, dp(1)))
-        oc.addView(switchRow("💬", "Blokir notifikasi pop-up", "Tidak ada banner selama bermain", gHeadsSw))
+        oc.addView(switchRow("▤", "Blokir notifikasi pop-up", "Tidak ada banner selama bermain", gHeadsSw))
         oc.addView(divider(), lp(-1, dp(1)))
-        oc.addView(switchRow("🔕", "Jangan ganggu", "Senyapkan panggilan & pesan", gDndSw))
+        oc.addView(switchRow("⊖", "Jangan ganggu", "Senyapkan panggilan & pesan", gDndSw))
         oc.addView(divider(), lp(-1, dp(1)))
-        oc.addView(switchRow("💡", "Layar tetap menyala", "Tidak mati otomatis saat bermain", gAwakeSw))
+        oc.addView(switchRow("◉", "Layar tetap menyala", "Tidak mati otomatis saat bermain", gAwakeSw))
         oc.addView(divider(), lp(-1, dp(1)))
-        oc.addView(switchRow("📊", "HUD monitor", "RAM, suhu, ping, Hz di atas layar", gHudSw))
+        oc.addView(switchRow("▥", "HUD monitor", "RAM, suhu, ping, Hz di atas layar", gHudSw))
         oc.addView(divider(), lp(-1, dp(1)))
         oc.addView(switchRow("✛", "Crosshair", "Titik bidik di tengah layar", gCrossSw))
-        body.addView(oc, lp(-1, -2))
+        oc.addView(divider(), lp(-1, dp(1)))
+        oc.addView(switchRow("↯", "Optimasi saat PLAY", "Jalankan OPTIMIZE NOW dulu, lalu buka game", gPreSw))
+        body.addView(collapsible("OPSI SAAT BERMAIN", "sec_opts", true, oc), lp(-1, -2))
 
         // ----- Pilih game -----
-        body.addView(sectionHead("PILIH GAME"))
+        val gameBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         countTv = tv("", 11f, DIM, mono = true).apply { setPadding(dp(4), 0, 0, dp(8)) }
-        body.addView(countTv)
+        gameBox.addView(countTv)
         val search = EditText(this).apply {
             hint = "cari aplikasi..."
             setHintTextColor(DIM)
@@ -508,12 +583,63 @@ class MainActivity : Activity() {
                 override fun afterTextChanged(s: Editable?) { filterGames(s?.toString() ?: "") }
             })
         }
-        body.addView(search, lp(-1, -2).apply { bottomMargin = dp(10) })
+        gameBox.addView(search, lp(-1, -2).apply { bottomMargin = dp(10) })
         listHolder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         listHolder.addView(tv("Memuat daftar aplikasi...", 12f, DIM).apply { setPadding(dp(4), dp(8), 0, 0) })
-        body.addView(listHolder, lp(-1, -2))
+        gameBox.addView(listHolder, lp(-1, -2))
+        body.addView(collapsible("PILIH GAME", "sec_games", true, gameBox), lp(-1, -2))
+
+        val hp = card()
+        histTv = tv("", 11f, SOFT, mono = true).apply { setPadding(dp(14), dp(12), dp(14), dp(12)) }
+        hp.addView(histTv)
+        body.addView(collapsible("RIWAYAT AKTIVITAS", "sec_hist", false, hp), lp(-1, -2))
 
         return ScrollView(this).apply { addView(body, ViewGroup.LayoutParams(-1, -2)) }
+    }
+
+    // ----- v8: penyetelan (Hz, sentuhan, otomatis) -----
+    private fun buildTuneCard(): View {
+        val c = card()
+        val box = vbox(14, 14, 14, 12)
+        val hzHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        hzHead.addView(tv("REFRESH RATE", 10f, DIM, mono = true, spacing = 0.12f), lp(0, -2, 1f))
+        hzNowTv = tv("", 10f, DIM, mono = true)
+        hzHead.addView(hzNowTv)
+        box.addView(hzHead, lp(-1, -2))
+        val hzIdx = Act.hzList.indexOf(Store.int(this, "hz", 0)).coerceAtLeast(0)
+        hzChips = Chips(Act.hzList.map { Act.hzLabel(it) }, hzIdx) { i -> setHz(Act.hzList[i]) }
+        box.addView(hzChips.row, lp(-1, -2).apply { topMargin = dp(8) })
+        box.addView(tv("SENTUHAN", 10f, DIM, mono = true, spacing = 0.12f).apply { setPadding(0, dp(16), 0, 0) })
+        touchChips = Chips(Act.touchNames, Store.int(this, "tp", 0)) { i -> setTouch(i) }
+        box.addView(touchChips.row, lp(-1, -2).apply { topMargin = dp(8) })
+        box.addView(tv("Seimbang: tahan-lama 300 ms. Agresif: 250 ms. Tap pelan tetap aman.", 10f, DIM)
+            .apply { setPadding(0, dp(8), 0, 0) })
+        c.addView(box, lp(-1, -2))
+        c.addView(divider(), lp(-1, dp(1)))
+        autoSw = styledSwitch().apply { setOnClickListener { toggleAuto(isChecked) } }
+        c.addView(switchRow("↻", "Terapkan otomatis", "Pasang ulang setelah HP restart", autoSw), lp(-1, -2))
+        return c
+    }
+
+    // ----- v8: akses cepat (menggantikan tab REKAM dan TOOLS LANJUTAN) -----
+    private fun buildQuickCard(): View {
+        val c = card().apply { setPadding(dp(10), dp(12), dp(10), dp(10)) }
+        toolTv = tv("Siap.", 11f, SOFT, mono = true).apply { setPadding(dp(4), 0, dp(4), dp(10)) }
+        c.addView(toolTv, lp(-1, -2))
+        val r1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        r1.addView(btn("SCREENSHOT", false) { screenshot() }, lp(0, dp(44), 1f).apply { rightMargin = dp(4) })
+        recBtn = btn("REKAM LAYAR", false) { toggleRec() }
+        r1.addView(recBtn, lp(0, dp(44), 1f).apply { leftMargin = dp(4) })
+        c.addView(r1, lp(-1, -2))
+        val r2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        r2.addView(btn("OPTIMASI APP", false) { compileApps() }, lp(0, dp(44), 1f).apply { rightMargin = dp(4) })
+        r2.addView(btn("BERSIHKAN CACHE", false) { cleanCache() }, lp(0, dp(44), 1f).apply { leftMargin = dp(4) })
+        c.addView(r2, lp(-1, -2).apply { topMargin = dp(8) })
+        c.addView(btn("KEMBALIKAN KE NORMAL", false) { doRestore() }, lp(-1, dp(44)).apply { topMargin = dp(8) })
+        return c
     }
 
     private fun loadGames() {
@@ -530,6 +656,9 @@ class MainActivity : Activity() {
     }
 
     private fun fillGames(apps: List<AppItem>, icons: List<Drawable?>) {
+        allApps = apps
+        iconMap.clear()
+        apps.forEachIndexed { i, a -> iconMap[a.pkg] = icons[i] }
         if (!Store.bool(this, "g_init")) {
             selGames.addAll(apps.filter { it.isGame }.map { it.pkg })
             Store.setGames(this, selGames)
@@ -544,10 +673,12 @@ class MainActivity : Activity() {
             if (list.isEmpty()) return
             listHolder.addView(sectionHead(title).apply { setPadding(dp(4), dp(12), 0, dp(8)) })
             val c = card()
-            list.forEachIndexed { n, iv ->
-                if (n > 0) c.addView(divider(), lp(-1, dp(1)))
+            list.forEach { iv ->
                 val row = gameRow(iv.value, icons[iv.index])
-                c.addView(row)
+                c.addView(row, lp(-1, -2).apply {
+                    topMargin = dp(5); bottomMargin = dp(5)
+                    leftMargin = dp(6); rightMargin = dp(6)
+                })
                 rowViews.add(Pair(iv.value, row))
             }
             listHolder.addView(c, lp(-1, -2))
@@ -555,16 +686,18 @@ class MainActivity : Activity() {
         group("TERDETEKSI SEBAGAI GAME (${games.size})", games)
         group("APLIKASI LAIN (${others.size})", others)
         updateCount()
+        refreshCarousel()
     }
 
     private fun gameRow(a: AppItem, icon: Drawable?): View {
         val r = LinearLayout(this)
         r.orientation = LinearLayout.HORIZONTAL
         r.gravity = Gravity.CENTER_VERTICAL
-        r.setPadding(dp(14), dp(10), dp(14), dp(10))
+        r.setPadding(dp(14), dp(13), dp(14), dp(13))
+        r.background = rr(TILE, LINE, 16)
         val iv = ImageView(this)
         if (icon != null) iv.setImageDrawable(icon) else iv.setImageResource(R.drawable.ic_logo)
-        r.addView(iv, lp(dp(40), dp(40)))
+        r.addView(iv, lp(dp(48), dp(48)))
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(dp(12), 0, dp(8), 0)
@@ -580,6 +713,7 @@ class MainActivity : Activity() {
             if (sw.isChecked) selGames.add(a.pkg) else selGames.remove(a.pkg)
             Store.setGames(this, selGames)
             updateCount()
+            refreshCarousel()
         }
         r.addView(sw)
         return r
@@ -602,6 +736,17 @@ class MainActivity : Activity() {
         val sh = Sh.ready()
         permShizuku.text = if (sh) "● SIAP" else if (Sh.on()) "○ IZIN BELUM DIBERIKAN" else "○ TIDAK BERJALAN"
         permShizuku.setTextColor(if (sh) GREEN else AMBER)
+        val nt = GS.notifOk(this)
+        val bt = GS.batteryOk(this)
+        stRow(permNotif, nt, "AKTIF", "BELUM")
+        stRow(permBatt, bt, "TANPA BATASAN", "BELUM (disarankan)")
+        // Izin yang sudah diberikan disembunyikan; muncul lagi otomatis bila dicabut.
+        val okMap = mapOf("overlay" to ov, "usage" to us, "notif" to nt, "batt" to bt, "shizuku" to sh)
+        okMap.forEach { (k, v) -> permBoxes[k]?.visibility = if (v) View.GONE else View.VISIBLE }
+        val all = okMap.values.all { it }
+        permHead.visibility = if (all) View.GONE else View.VISIBLE
+        permCard.visibility = if (all) View.GONE else View.VISIBLE
+        updateGsUi()
     }
 
     private fun grantUsage() {
@@ -615,21 +760,890 @@ class MainActivity : Activity() {
         }
     }
 
-    // ================= PAGE: RECORD =================
-    private fun buildRecordPage(): View {
-        val pg = vbox(16, 8, 16, 24)
-        pg.addView(pageHeader("REKAM LAYAR", "Maks. 3 menit per rekaman. Butuh Shizuku aktif."))
-        recTv = tv("SIAP", 34f, Color.WHITE, bold = true, spacing = 0.1f).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(36), 0, dp(8))
+    // ================= LAYAR UTAMA GAME SPACE (v7.2) =================
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun pressFx(v: View) {
+        v.setOnTouchListener { view, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { view.scaleX = 0.97f; view.scaleY = 0.97f }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { view.scaleX = 1f; view.scaleY = 1f }
+            }
+            false
         }
-        pg.addView(recTv, lp(-1, -2))
-        pg.addView(tv("Video: Movies/OptimezRiff\nFoto: Pictures/OptimezRiff", 11f, DIM, mono = true)
-            .apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(28)) }, lp(-1, -2))
-        recBtn = btn("MULAI REKAM", true) { toggleRec() }
-        pg.addView(recBtn, lp(-1, dp(54)))
-        pg.addView(btn("SCREENSHOT", false) { screenshot() }, lp(-1, dp(54)).apply { topMargin = dp(10) })
-        return pg
+    }
+
+    private fun buildGsHeader(): View {
+        val r = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        r.addView(pageHeader("GAME SPACE", "Bubble muncul otomatis hanya saat game pilihanmu dibuka"), lp(0, -2, 1f))
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rr(CARD, LINE, 20)
+            setPadding(dp(10), dp(6), dp(12), dp(6))
+        }
+        gsPillDot = View(this).apply { background = rr(DIM, 0, 5) }
+        pill.addView(gsPillDot, lp(dp(8), dp(8)).apply { rightMargin = dp(7) })
+        gsPillTv = tv("...", 10f, Color.WHITE, bold = true, mono = true)
+        pill.addView(gsPillTv)
+        r.addView(pill, lp(-2, -2).apply { bottomMargin = dp(12); leftMargin = dp(8) })
+        return r
+    }
+
+    private fun heroBg(): Drawable {
+        val base = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#1E2126"), Color.parseColor("#16181B"))
+        ).apply {
+            cornerRadius = dp(24).toFloat()
+            setStroke(dp(1), LINE)
+        }
+        val glow = GradientDrawable().apply {
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = dp(230).toFloat()
+            setGradientCenter(0.5f, 0.40f)
+            colors = intArrayOf(Color.argb(64, Color.red(RED), Color.green(RED), Color.blue(RED)), Color.TRANSPARENT)
+            cornerRadius = dp(24).toFloat()
+        }
+        return android.graphics.drawable.LayerDrawable(arrayOf(base, glow))
+    }
+
+    private fun buildHero(): View {
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = heroBg()
+            setPadding(0, dp(14), 0, dp(16))
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), 0, dp(18), dp(6))
+        }
+        head.addView(tv("GAME KAMU", 10f, DIM, mono = true, spacing = 0.15f), lp(0, -2, 1f))
+        carCount = tv("", 10f, DIM, mono = true)
+        head.addView(carCount)
+        hero.addView(head, lp(-1, -2))
+
+        carEmpty = tv("Memuat daftar game...", 12f, DIM).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(36), dp(24), dp(36))
+        }
+        hero.addView(carEmpty, lp(-1, -2))
+
+        val cb = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        carousel = GameCarousel(this, RED)
+        cb.addView(carousel, lp(-1, carousel.viewHeight()))
+        carDots = CarouselDots(this, RED)
+        cb.addView(carDots, lp(-1, dp(14)).apply { topMargin = dp(4) })
+        carName = tv("", 17f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        carSub = tv("", 10f, DIM, mono = true).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.MIDDLE
+            setPadding(dp(20), dp(2), dp(20), dp(14))
+        }
+        cb.addView(carName, lp(-1, -2))
+        cb.addView(carSub, lp(-1, -2))
+        val play = OptimizeButton(this, RED).apply {
+            icon = Ico.PLAY
+            text = "PLAY"
+            setOnClickListener { playSelected() }
+        }
+        pressFx(play)
+        cb.addView(play, lp(-1, dp(52)).apply { leftMargin = dp(16); rightMargin = dp(16) })
+        cb.visibility = View.GONE
+        carBody = cb
+        hero.addView(cb, lp(-1, -2))
+
+        carousel.onPos = { carDots.pos = it }
+        carousel.onSelect = { i, item -> onCarSelect(i, item) }
+        return hero
+    }
+
+    private fun iconCopy(pkg: String): Drawable? {
+        val d = iconMap[pkg] ?: return null
+        return try { d.constantState?.newDrawable(resources)?.mutate() ?: d } catch (e: Throwable) { d }
+    }
+
+    private fun refreshCarousel() {
+        if (!::carousel.isInitialized) return
+        val items = allApps.filter { it.pkg in selGames }
+            .map { GameCarousel.Item(it.pkg, it.name, iconCopy(it.pkg), it.isGame) }
+        carTotal = items.size
+        if (items.isEmpty()) {
+            curPkg = null
+            carEmpty.text = if (allApps.isEmpty()) "Memuat daftar game..."
+            else "Belum ada game dipilih.\nAktifkan saklar pada daftar PILIH GAME di bawah."
+            carEmpty.visibility = View.VISIBLE
+            carBody.visibility = View.GONE
+            carCount.text = ""
+            return
+        }
+        carEmpty.visibility = View.GONE
+        carBody.visibility = View.VISIBLE
+        carDots.count = items.size
+        carousel.setItems(items, curPkg ?: Store.str(this, "car_sel"))
+    }
+
+    private fun onCarSelect(i: Int, item: GameCarousel.Item) {
+        val changed = curPkg != item.pkg
+        curPkg = item.pkg
+        curName = item.name
+        carName.text = item.name
+        carSub.text = item.pkg
+        carCount.text = String.format(Locale.US, "%02d / %02d", i + 1, carTotal)
+        carDots.count = carTotal
+        if (changed) {
+            Store.setStr(this, "car_sel", item.pkg)
+            if (::tFps.isInitialized) setFps(null, "Menunggu game aktif")
+        }
+    }
+
+    private fun playSelected() {
+        val pkg = curPkg
+        if (pkg == null) { toast("Pilih game dulu di daftar bawah."); return }
+        if (Store.bool(this, "pre_opt") && Sh.ready() && !optimizing) {
+            pendingLaunch = pkg
+            toast("Mengoptimalkan dulu, lalu game dibuka...")
+            startOptimize()
+            return
+        }
+        launchGame(pkg)
+    }
+
+    private fun launchGame(pkg: String) {
+        val i = packageManager.getLaunchIntentForPackage(pkg)
+        if (i == null) { toast("Game tidak bisa dibuka."); return }
+        try {
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (GS.setupDone(this) && GS.enabled(this)) GS.ensure(this)
+            startActivity(i)
+            Store.log(this, "PLAY " + (allApps.firstOrNull { it.pkg == pkg }?.name ?: pkg).take(18))
+            renderHist()
+        } catch (e: Throwable) {
+            toast("Game tidak bisa dibuka.")
+        }
+    }
+
+    // ----- OPTIMIZE NOW -----
+    private fun optIdleText(): String {
+        val last = Store.str(this, "opt_last")
+        return if (last.isEmpty()) "Pindai & optimalkan perangkat dengan satu ketukan." else "Terakhir: $last"
+    }
+
+    private fun buildOptimizeCard(): View {
+        val c = card()
+        optBtn = OptimizeButton(this, RED).apply { setOnClickListener { doOptimize() } }
+        pressFx(optBtn)
+        c.addView(optBtn, lp(-1, dp(56)).apply { setMargins(dp(14), dp(14), dp(14), 0) })
+        optStatus = tv(optIdleText(), 10f, DIM, mono = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        c.addView(optStatus, lp(-1, -2))
+        c.addView(divider(), lp(-1, dp(1)))
+        val mrow = vbox(14, 12, 14, 12)
+        modeChips = Chips(Act.modeNames, Store.int(this, "mode", 1)) { i ->
+            Store.setInt(this, "mode", i)
+            modeChips.set(i)
+            modeDescTv.text = Act.modeDesc[i]
+        }
+        mrow.addView(modeChips.row)
+        modeDescTv = tv(Act.modeDesc[Store.int(this, "mode", 1)], 11f, DIM).apply { setPadding(0, dp(10), 0, 0) }
+        mrow.addView(modeDescTv)
+        c.addView(mrow, lp(-1, -2))
+        optRows.clear()
+        listOf(
+            Triple(Ico.TRASH, "Junk Cleaner", "Bersihkan cache & file sampah"),
+            Triple(Ico.LOG, "Log Buffer 64 KB", "Kecilkan buffer log sistem"),
+            Triple(Ico.ANIM, "Animation Scale OFF", "Matikan animasi sistem (0x)"),
+            Triple(Ico.LAYERS, "Optimasi Background", "Hentikan proses latar berlebih"),
+            Triple(Ico.BOLT, "Game Mode Performance", "Prioritaskan performa game terpilih"),
+            Triple(Ico.PULSE, "Refresh Rate & Sentuhan", "Terapkan profil layar dan sentuhan")
+        ).forEach { t ->
+            c.addView(divider(), lp(-1, dp(1)))
+            val r = FeatureRow(this, t.first, t.second, t.third, RED)
+            optRows.add(r)
+            c.addView(r, lp(-1, -2))
+        }
+        return c
+    }
+
+    private fun doOptimize() {
+        if (optimizing) return
+        withSh { startOptimize() }
+    }
+
+    private fun startOptimize() {
+        if (optimizing) return
+        optimizing = true
+        handler.removeCallbacks(optReset)
+        optRows.forEach { it.set(Optimizer.St.WAIT, null) }
+        optBtn.state = OptimizeButton.RUN
+        optBtn.target = 0f
+        optBtn.text = "SCANNING 0%"
+        optStatus.text = "Memulai pemindaian..."
+        val keep = curPkg
+        val mode = Store.int(this, "mode", 1)
+        scoreBase = scoreNow
+        thread {
+            val s: Optimizer.Summary? = try {
+                Optimizer.run(
+                    this, keep, mode,
+                    { p, label -> runOnUiThread { onOptProgress(p, label) } },
+                    { idx, st, detail ->
+                        runOnUiThread {
+                            if (!isDestroyed && idx in optRows.indices) optRows[idx].set(st, detail)
+                        }
+                    }
+                )
+            } catch (e: Throwable) { null }
+            runOnUiThread { finishOptimize(s) }
+        }
+    }
+
+    private fun onOptProgress(p: Float, label: String) {
+        if (isDestroyed) return
+        optBtn.target = p
+        optBtn.text = (if (p < 0.13f) "SCANNING " else "OPTIMIZING ") + (p * 100).toInt() + "%"
+        optStatus.text = label
+    }
+
+    private fun finishOptimize(s: Optimizer.Summary?) {
+        optimizing = false
+        val launch = pendingLaunch
+        pendingLaunch = null
+        if (isDestroyed) return
+        if (launch != null) handler.postDelayed({ if (!isDestroyed) launchGame(launch) }, 900)
+        optBtn.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        optBtn.target = 1f
+        optBtn.state = OptimizeButton.DONE
+        if (s == null) {
+            optBtn.text = "GAGAL"
+            optStatus.text = "Optimasi gagal. Coba lagi."
+            handler.postDelayed(optReset, 4000)
+            return
+        }
+        val d = s.ramAfter - s.ramBefore
+        optBtn.text = "SELESAI"
+        val parts = ArrayList<String>()
+        if (s.junkFreed > 0L) parts.add("Sampah " + Fmt.bytes(s.junkFreed))
+        parts.add(if (d > 0) "RAM +$d MB" else "RAM sudah optimal")
+        if (s.killed > 0) parts.add("${s.killed} app dihentikan")
+        parts.add("${s.ok}/6 fitur penuh")
+        val line = parts.joinToString("  ·  ")
+        optStatus.text = line
+        val stamp = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date())
+        Store.setStr(this, "opt_last", "$stamp  $line")
+        val summary = "$stamp  •  OPTIMIZE NOW\n$line"
+        Store.setStr(this, "last", summary)
+        Store.log(this, "OPTIMIZE NOW" + (if (d > 0) " +$d MB" else ""))
+        renderHist()
+        refresh()
+        refreshHome()
+        handler.postDelayed(optReset, 5000)
+    }
+
+    // ----- Info perangkat -----
+    private fun buildInfoGrid(): View {
+        val g = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tFps = InfoTile(this, Ico.PULSE, "FPS", true)
+        tPing = InfoTile(this, Ico.ANIM, "PING", true)
+        tRam = InfoTile(this, Ico.CHIP, "RAM BEBAS", true)
+        tSto = InfoTile(this, Ico.DRIVE, "PENYIMPANAN", true)
+        tTmp = InfoTile(this, Ico.TEMP, "SUHU", true)
+        tBat = InfoTile(this, Ico.BOLT, "BATERAI", true)
+        fun row(a: View, b: View, top: Int) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            r.addView(a, lp(0, -1, 1f).apply { rightMargin = dp(6) })
+            r.addView(b, lp(0, -1, 1f).apply { leftMargin = dp(6) })
+            g.addView(r, lp(-1, -2).apply { topMargin = dp(top) })
+        }
+        row(tFps, tPing, 0)
+        row(tRam, tSto, 12)
+        row(tTmp, tBat, 12)
+        setFps(null, "Menunggu game aktif")
+        return g
+    }
+
+    @Suppress("DEPRECATION")
+    private fun setFps(f: Int?, sub: String) {
+        tFps.value.text = if (f == null) "--" else "$f FPS"
+        tFps.sub.text = sub
+        val hz = windowManager.defaultDisplay.refreshRate.coerceAtLeast(30f)
+        val fr = if (f == null) 0f else f / hz
+        tFps.meter?.apply {
+            frac = fr
+            color = if (f == null) AMBER else if (fr >= 0.8f) GREEN else if (fr >= 0.5f) AMBER else RED
+        }
+    }
+
+    private fun readFps() {
+        val pkg = curPkg
+        if (!Sh.ready()) {
+            setFps(null, if (Sh.on()) "Izin Shizuku belum diberikan" else "Butuh Shizuku")
+            return
+        }
+        if (pkg == null) { setFps(null, "Pilih game dulu"); return }
+        if (fpsBusy) return
+        fpsBusy = true
+        thread {
+            val f = try { Fps.read(pkg) } catch (e: Throwable) { null }
+            runOnUiThread {
+                fpsBusy = false
+                if (!isDestroyed && curTab == 0) setFps(f, if (f == null) "Menunggu game aktif" else "Game aktif")
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun refreshHome() {
+        if (!::tRam.isInitialized) return
+        if (::hzNowTv.isInitialized) hzNowTv.text = String.format(Locale.US, "layar sekarang %.0f Hz", windowManager.defaultDisplay.refreshRate)
+        val free = Act.freeMb(this)
+        val total = Act.totalMb(this)
+        val ff = if (total > 0) free.toFloat() / total else 0f
+        tRam.value.text = Fmt.mb(free)
+        tRam.sub.text = "dari " + Fmt.mb(total)
+        tRam.meter?.apply {
+            frac = ff
+            color = if (ff > 0.25f) GREEN else if (ff > 0.12f) AMBER else RED
+        }
+
+        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val raw = b?.getIntExtra("temperature", 0) ?: 0
+        if (raw <= 0) {
+            tTmp.value.text = "--"
+            tTmp.sub.text = "Tidak didukung"
+            tTmp.meter?.frac = 0f
+        } else {
+            val t = raw / 10f
+            tTmp.value.text = String.format(Locale.US, "%.1f °C", t)
+            tTmp.sub.text = "Suhu baterai"
+            tTmp.meter?.apply {
+                frac = (t - 20f) / 30f
+                color = if (t >= 43f) RED else if (t >= 38f) AMBER else GREEN
+            }
+        }
+
+        val lvl = b?.getIntExtra("level", -1) ?: -1
+        val scl = b?.getIntExtra("scale", 100) ?: 100
+        val plug = b?.getIntExtra("plugged", 0) ?: 0
+        val volt = b?.getIntExtra("voltage", 0) ?: 0
+        if (lvl < 0 || scl <= 0) {
+            tBat.value.text = "--"
+            tBat.sub.text = "Tidak terbaca"
+            tBat.meter?.frac = 0f
+        } else {
+            val pct = lvl * 100 / scl
+            val charging = plug != 0
+            tBat.value.text = "$pct%"
+            tBat.sub.text = (if (charging) "Mengisi" else "Memakai baterai") +
+                (if (volt > 0) String.format(Locale.US, "  ·  %.2f V", volt / 1000f) else "")
+            tBat.meter?.apply {
+                frac = pct / 100f
+                color = if (charging || pct >= 40) GREEN else if (pct >= 20) AMBER else RED
+            }
+        }
+
+        val st = Dev.storage()
+        if (st == null) {
+            tSto.value.text = "--"
+            tSto.sub.text = "Tidak didukung"
+            tSto.meter?.frac = 0f
+        } else {
+            val sf = st.free.toFloat() / st.total
+            tSto.value.text = Fmt.gb(st.free)
+            tSto.sub.text = "bebas dari " + Fmt.gb(st.total)
+            tSto.meter?.apply {
+                frac = sf
+                color = if (sf > 0.2f) GREEN else if (sf > 0.1f) AMBER else RED
+            }
+        }
+        updateScore(ff, if (raw > 0) raw / 10f else null, if (st == null) null else st.free.toFloat() / st.total)
+        refreshPlay()
+        readFps()
+    }
+
+    // ----- Aktivitas bermain -----
+    private fun buildPlayCard(): View {
+        val c = card().apply { setPadding(dp(14), dp(14), dp(14), dp(12)) }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        l.addView(tv("HARI INI", 10f, DIM, mono = true, spacing = 0.15f))
+        playTotal = tv("0m", 24f, Color.WHITE, bold = true)
+        l.addView(playTotal)
+        head.addView(l, lp(0, -2, 1f))
+        playWeek = tv("", 10f, DIM, mono = true)
+        head.addView(playWeek)
+        c.addView(head, lp(-1, -2))
+        weekBars = WeekBars(this, RED)
+        c.addView(weekBars, lp(-1, -2).apply { topMargin = dp(8) })
+        playTop = tv("", 10f, DIM, mono = true).apply { setPadding(0, dp(6), 0, 0) }
+        c.addView(playTop)
+        return c
+    }
+
+    private fun refreshPlay() {
+        if (!::weekBars.isInitialized) return
+        val w = Play.week(this)
+        weekBars.set(w, Play.dayLabels())
+        playTotal.text = Play.dur(w[6])
+        playWeek.text = "7 HARI  " + Play.dur(w.sum())
+        val top = Play.todayTop(this)
+        playTop.text = if (top == null) "Belum ada sesi hari ini. Buka game dari carousel untuk mulai."
+        else "Terbanyak: " + (allApps.firstOrNull { it.pkg == top.first }?.name ?: top.first) + "  ·  " + Play.dur(top.second)
+    }
+
+    // ----- Skor performa -----
+    private fun buildScoreCard(): View {
+        val c = card().apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+        scoreRing = ScoreRing(this, RED)
+        c.addView(scoreRing, lp(dp(104), dp(104)))
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+        }
+        col.addView(tv("KESIAPAN BERMAIN", 10f, DIM, mono = true, spacing = 0.15f))
+        scoreTitle = tv("--", 20f, Color.WHITE, bold = true, spacing = 0.06f).apply { setPadding(0, dp(2), 0, 0) }
+        scoreSub = tv("Menghitung kondisi perangkat...", 11f, DIM).apply { setPadding(0, dp(4), 0, 0) }
+        scoreFactors = tv("", 10f, DIM, mono = true).apply { setPadding(0, dp(8), 0, 0) }
+        col.addView(scoreTitle)
+        col.addView(scoreSub)
+        col.addView(scoreFactors)
+        c.addView(col, lp(0, -2, 1f))
+        return c
+    }
+
+    // Skor nyata dari RAM bebas (45%), suhu baterai (35%), ruang penyimpanan (20%).
+    // Faktor yang tidak terbaca dibuang dan bobotnya dinormalkan ulang.
+    private fun updateScore(ramF: Float, temp: Float?, stoF: Float?) {
+        if (!::scoreRing.isInitialized) return
+        var sum = (ramF / 0.35f).coerceIn(0f, 1f) * 0.45f
+        var wt = 0.45f
+        if (temp != null) { sum += (1f - (temp - 30f) / 15f).coerceIn(0f, 1f) * 0.35f; wt += 0.35f }
+        if (stoF != null) { sum += (stoF / 0.25f).coerceIn(0f, 1f) * 0.20f; wt += 0.20f }
+        val sc = Math.round(100f * sum / wt)
+        scoreNow = sc
+        scoreRing.score = sc
+        val hot = temp != null && temp >= 43f
+        val label: String
+        val msg: String
+        val color: Int
+        when {
+            sc >= 85 -> { label = "PRIMA"; msg = "Siap main. Perangkat dalam kondisi terbaik."; color = GREEN }
+            sc >= 65 -> { label = "BAGUS"; msg = "Kondisi baik. OPTIMIZE NOW menambah ruang RAM."; color = GREEN }
+            sc >= 40 -> { label = "CUKUP"; msg = "Mulai terbebani. Jalankan OPTIMIZE NOW sebelum main."; color = AMBER }
+            else -> { label = "BERAT"; msg = "Perangkat berat. Optimalkan dulu sebelum main."; color = RED }
+        }
+        scoreTitle.text = label
+        scoreTitle.setTextColor(color)
+        val delta = if (scoreBase >= 0) sc - scoreBase else 0
+        val extra = when {
+            hot -> "\nSuhu tinggi: istirahatkan HP sebentar."
+            delta > 0 -> "\n▲ +$delta setelah optimasi"
+            delta < 0 -> "\n▼ $delta sejak optimasi"
+            else -> ""
+        }
+        scoreSub.text = msg + extra
+        val f = ArrayList<String>()
+        f.add(String.format(Locale.US, "RAM %d%%", Math.round(ramF * 100f)))
+        if (temp != null) f.add(String.format(Locale.US, "%.0f°C", temp))
+        if (stoF != null) f.add(String.format(Locale.US, "DISK %d%%", Math.round(stoF * 100f)))
+        scoreFactors.text = f.joinToString("  ·  ")
+    }
+
+    // ================= PAGE: RECORD =================
+    // ================= PAGE: SETTINGS (v6) =================
+    // ================= PENGENALAN, IZIN & STATUS GAME SPACE (v7) =================
+    private var lastEnsure = 0L
+    private var gsAct: () -> Unit = {}
+
+    private fun stRow(t: TextView, ok: Boolean, yes: String, no: String) {
+        t.text = if (ok) "● $yes" else "○ $no"
+        t.setTextColor(if (ok) GREEN else AMBER)
+    }
+
+    private fun fixFirst(miss: List<Need>) {
+        if (miss.isEmpty()) return
+        try {
+            startActivity(GS.fixIntent(this, miss[0].key))
+        } catch (e: Throwable) {
+            toast("Buka Pengaturan > Aplikasi > Optimez Riff, lalu aktifkan izinnya.")
+        }
+    }
+
+    private fun askNotif() {
+        val granted = Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (!granted && !Store.bool(this, "asked_notif")) {
+            Store.setBool(this, "asked_notif", true)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        } else {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                )
+            } catch (e: Throwable) {
+                toast("Buka Pengaturan > Aplikasi > Optimez Riff > Notifikasi.")
+            }
+        }
+    }
+
+    private fun askBattery() {
+        try {
+            startActivity(GS.fixIntent(this, "battery"))
+        } catch (e: Throwable) {
+            try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (e2: Throwable) {
+                toast("Buka Pengaturan > Baterai > Optimez Riff > Tanpa batasan.")
+            }
+        }
+    }
+
+    private fun openShizuku() {
+        if (Sh.on() && !Sh.granted()) {
+            Shizuku.requestPermission(1001)
+            return
+        }
+        val i = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+        if (i != null) startActivity(i) else toast("Shizuku belum terpasang.")
+    }
+
+    private fun showOnboarding() {
+        obSkipped = false
+        onboard.alpha = 1f
+        onboard.visibility = View.VISIBLE
+        updateGsUi()
+    }
+
+    private fun obRow(
+        title: String, tag: String, desc: String, st: TextView, action: String?, click: () -> Unit
+    ): LinearLayout {
+        val r = LinearLayout(this)
+        r.orientation = LinearLayout.HORIZONTAL
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.setPadding(dp(14), dp(12), dp(10), dp(12))
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.addView(tv(title, 13f, Color.WHITE, bold = true))
+        head.addView(tv("   $tag", 9f, DIM, bold = true, mono = true))
+        col.addView(head)
+        col.addView(tv(desc, 11f, DIM).apply { setPadding(0, dp(2), 0, dp(3)) })
+        col.addView(st)
+        r.addView(col, lp(0, -2, 1f))
+        if (action != null) r.addView(btn(action, true) { click() }, lp(dp(88), dp(36)).apply { leftMargin = dp(8) })
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.addView(r)
+        box.addView(divider(), lp(-1, dp(1)))
+        obBoxes[title] = box
+        return box
+    }
+
+    private fun buildOnboarding(): View {
+        val body = vbox(20, 28, 20, 32)
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.addView(ImageView(this).apply { setImageResource(R.drawable.ic_logo) }, lp(dp(40), dp(40)))
+        head.addView(tv("RIFFEX7", 18f, Color.WHITE, bold = true, spacing = 0.14f).apply { setPadding(dp(12), 0, 0, 0) })
+        body.addView(head)
+        body.addView(tv("Selamat datang di Game Space", 22f, Color.WHITE, bold = true).apply { setPadding(0, dp(18), 0, dp(6)) })
+        body.addView(
+            tv(
+                "Game Space adalah panel yang muncul otomatis saat kamu membuka game pilihanmu, " +
+                    "berisi alat untuk membuat game lebih lancar dan nyaman. Cukup diatur sekali; " +
+                    "setelah itu ia berjalan sendiri, juga setelah aplikasi ditutup atau HP dimulai ulang.",
+                13f, SOFT
+            )
+        )
+        body.addView(sectionHead("YANG BISA KAMU LAKUKAN"))
+        val feat = card().apply { setPadding(dp(16), dp(12), dp(16), dp(12)) }
+        listOf(
+            "Pantau RAM, suhu, ping, dan FPS di atas game",
+            "Mode performa dan bersihkan RAM satu ketukan",
+            "Screenshot, rekam layar, dan replay 30 detik",
+            "Jangan Ganggu, blok popup, crosshair, filter layar"
+        ).forEach { feat.addView(tv("▸  $it", 12f, SOFT).apply { setPadding(0, dp(3), 0, dp(3)) }) }
+        body.addView(feat, lp(-1, -2))
+
+        obHead = sectionHead("IZIN YANG DIPERLUKAN")
+        body.addView(obHead)
+        obOverlaySt = tv("", 11f, DIM, mono = true)
+        obUsageSt = tv("", 11f, DIM, mono = true)
+        obNotifSt = tv("", 11f, DIM, mono = true)
+        obBattSt = tv("", 11f, DIM, mono = true)
+        obShSt = tv("", 11f, DIM, mono = true)
+        val pc = card()
+        pc.addView(
+            obRow("Tampil di atas app lain", "WAJIB", "Agar handle dan panel bisa tampil di atas game.", obOverlaySt, "IZINKAN") {
+                startActivity(GS.fixIntent(this, "overlay"))
+            }
+        )
+        pc.addView(
+            obRow("Akses penggunaan", "WAJIB*", "Agar aplikasi tahu game mana yang sedang dibuka. (*atau Shizuku aktif)", obUsageSt, "IZINKAN") {
+                grantUsage()
+            }
+        )
+        pc.addView(obRow("Notifikasi", "DISARANKAN", "Menampilkan status dan peringatan bila izin dicabut.", obNotifSt, "IZINKAN") { askNotif() })
+        pc.addView(obRow("Tanpa batasan baterai", "DISARANKAN", "Mencegah sistem menghentikan Game Space di latar.", obBattSt, "ATUR") { askBattery() })
+        pc.addView(obRow("Shizuku", "OPSIONAL", "Untuk boost RAM, rekam layar, mode performa, dan kontrol sistem.", obShSt, "BUKA") { openShizuku() })
+        body.addView(pc, lp(-1, -2))
+        obCard = pc
+        obAllOk = tv("✓ Semua izin sudah diizinkan.", 12f, GREEN, bold = true).apply { setPadding(dp(4), dp(4), 0, 0); visibility = View.GONE }
+        body.addView(obAllOk)
+
+        obFinish = btn("SELESAI & AKTIFKAN", true) { finishSetup() }
+        body.addView(obFinish, lp(-1, dp(50)).apply { topMargin = dp(22) })
+        body.addView(
+            tv("Tombol aktif setelah izin WAJIB diberikan.", 10f, DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) },
+            lp(-1, -2)
+        )
+        body.addView(
+            tv("LEWATI DULU", 11f, DIM, bold = true, mono = true, spacing = 0.12f).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(18), 0, dp(6))
+                setOnClickListener { obSkipped = true; onboard.visibility = View.GONE }
+            },
+            lp(-1, -2)
+        )
+        return ScrollView(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.parseColor("#15171B"), BG))
+            fitsSystemWindows = true
+            isClickable = true
+            addView(body, ViewGroup.LayoutParams(-1, -2))
+        }
+    }
+
+    private fun finishSetup() {
+        if (!Settings.canDrawOverlays(this)) {
+            toast("Izinkan 'Tampil di atas app lain' dulu.")
+            return
+        }
+        if (!Games.hasUsage(this) && !Sh.ready()) {
+            toast("Izinkan 'Akses penggunaan' atau jalankan Shizuku dulu.")
+            return
+        }
+        Store.setBool(this, "gs_setup", true)
+        Store.setBool(this, "gs", true)
+        GS.start(this)
+        Store.log(this, "GAME SPACE AKTIF (setup selesai)")
+        onboard.animate().alpha(0f).setDuration(220).withEndAction {
+            onboard.visibility = View.GONE
+            onboard.alpha = 1f
+        }.start()
+        toast("Game Space aktif otomatis.")
+        if (selGames.isEmpty()) {
+            selectTab(0)
+            toast("Pilih game kamu di daftar bawah.")
+        }
+        renderHist()
+        updateGsUi()
+    }
+
+    private fun reenableGs() {
+        if (!GS.setupDone(this)) { showOnboarding(); return }
+        val miss = GS.required(this)
+        if (miss.isNotEmpty()) { fixFirst(miss); return }
+        Store.setBool(this, "gs", true)
+        GS.start(this)
+        Store.log(this, "GAME SPACE ON")
+        renderHist()
+        updateGsUi()
+    }
+
+    private fun gsAutoToggle(on: Boolean) {
+        if (on) {
+            reenableGs()
+            gsAutoSw.isChecked = GS.enabled(this)
+        } else {
+            Store.setBool(this, "gs", false)
+            stopService(Intent(this, GameSpaceService::class.java))
+            Store.log(this, "GAME SPACE OFF")
+            renderHist()
+            toast("Game Space dinonaktifkan. Nyalakan lagi dari Setelan.")
+            updateGsUi()
+        }
+    }
+
+    private fun updateGsUi() {
+        if (!::gsStatusTv.isInitialized || !::onboard.isInitialized) return
+        val miss = GS.required(this)
+        val setup = GS.setupDone(this)
+        val on = GS.enabled(this)
+        val broken = setup && on && miss.isNotEmpty()
+
+        // Kartu status di tab GAME (tidak ada tombol aktivasi saat sudah aktif).
+        when {
+            !setup -> {
+                gsStatusTv.text = "BELUM DIKONFIGURASI"
+                gsStatusTv.setTextColor(AMBER)
+                gsStatusSub.text = "Selesaikan pengenalan dan izin agar Game Space aktif otomatis."
+                gsActBtn.text = "MULAI KONFIGURASI"
+                gsActBtn.visibility = View.VISIBLE
+                gsAct = { showOnboarding() }
+            }
+            broken -> {
+                gsStatusTv.text = "TERHENTI: IZIN KURANG"
+                gsStatusTv.setTextColor(AMBER)
+                gsStatusSub.text = miss.joinToString("\n") { "○ " + it.title }
+                gsActBtn.text = "PULIHKAN IZIN"
+                gsActBtn.visibility = View.VISIBLE
+                gsAct = { fixFirst(GS.required(this)) }
+            }
+            on -> {
+                gsStatusTv.text = "● AKTIF"
+                gsStatusTv.setTextColor(GREEN)
+                gsStatusSub.text = "Berjalan otomatis di latar, termasuk setelah aplikasi ditutup atau HP dimulai ulang."
+                gsActBtn.visibility = View.GONE
+            }
+            else -> {
+                gsStatusTv.text = "NONAKTIF"
+                gsStatusTv.setTextColor(DIM)
+                gsStatusSub.text = "Dimatikan dari Setelan."
+                gsActBtn.text = "AKTIFKAN KEMBALI"
+                gsActBtn.visibility = View.VISIBLE
+                gsAct = { reenableGs() }
+            }
+        }
+
+        if (::gsPillTv.isInitialized) {
+            val pt: String
+            val pc: Int
+            when {
+                !setup -> { pt = "SETUP"; pc = AMBER }
+                broken -> { pt = "IZIN KURANG"; pc = AMBER }
+                on -> { pt = "AKTIF"; pc = GREEN }
+                else -> { pt = "NONAKTIF"; pc = DIM }
+            }
+            gsPillTv.text = pt
+            gsPillDot.background = rr(pc, 0, 5)
+        }
+
+        // Banner peringatan bila izin dicabut.
+        if (broken) {
+            permBanner.visibility = View.VISIBLE
+            bannerTv.text = "⚠ Izin dicabut: " + miss.joinToString(", ") { it.title }
+            bannerStepsTv.text = miss[0].steps
+            bannerKey = miss.joinToString(",") { it.key }
+        } else {
+            permBanner.visibility = View.GONE
+            if (bannerKey.isNotEmpty() && on) toast("Izin pulih. Game Space aktif kembali.")
+            bannerKey = ""
+        }
+
+        // Pulihkan layanan otomatis bila seharusnya berjalan.
+        val now = System.currentTimeMillis()
+        if (setup && on && miss.none { it.key == "overlay" } && !GS.running && now - lastEnsure > 8000L) {
+            lastEnsure = now
+            GS.start(this)
+        }
+
+        // Halaman pengenalan.
+        if (onboard.visibility == View.VISIBLE) {
+            val ov = Settings.canDrawOverlays(this)
+            val us = Games.hasUsage(this)
+            val sh = Sh.ready()
+            stRow(obOverlaySt, ov, "AKTIF", "BELUM DIIZINKAN")
+            stRow(obUsageSt, us, "AKTIF", if (sh) "BELUM (Shizuku siap sebagai cadangan)" else "BELUM DIIZINKAN")
+            stRow(obNotifSt, GS.notifOk(this), "AKTIF", "BELUM")
+            stRow(obBattSt, GS.batteryOk(this), "TANPA BATASAN", "BELUM")
+            stRow(obShSt, sh, "SIAP", if (Sh.on()) "IZIN BELUM DIBERIKAN" else "TIDAK BERJALAN")
+            obFinish.alpha = if (ov && (us || sh)) 1f else 0.4f
+            val nt = GS.notifOk(this)
+            val bt = GS.batteryOk(this)
+            val okMap = mapOf(
+                "Tampil di atas app lain" to ov, "Akses penggunaan" to us,
+                "Notifikasi" to nt, "Tanpa batasan baterai" to bt, "Shizuku" to sh
+            )
+            okMap.forEach { (k, v) -> obBoxes[k]?.visibility = if (v) View.GONE else View.VISIBLE }
+            val all = okMap.values.all { it }
+            obHead.visibility = if (all) View.GONE else View.VISIBLE
+            obCard.visibility = if (all) View.GONE else View.VISIBLE
+            obAllOk.visibility = if (all) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun accentColor(index: Int): Int = when (index) {
+        1 -> Color.parseColor("#4B91F1")
+        2 -> Color.parseColor("#35B887")
+        3 -> Color.parseColor("#A47AF5")
+        else -> Color.parseColor("#E0444E")
+    }
+
+    private fun buildSettingsPage(): View {
+        val body = vbox(16, 8, 16, 28)
+        body.addView(pageHeader("PENGATURAN", "Atur tampilan dan pengalaman bermainmu"))
+
+        body.addView(sectionHead("WARNA AKSEN"))
+        val colors = listOf("MERAH", "BIRU", "HIJAU", "UNGU")
+        val colorValues = listOf("#E0444E", "#4B91F1", "#35B887", "#A47AF5")
+        val colorRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val selected = Store.int(this, "accent", 0)
+        colors.forEachIndexed { index, name ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = rr(TILE, if (selected == index) accentColor(index) else LINE, 14)
+                setPadding(dp(4), dp(12), dp(4), dp(12))
+                setOnClickListener {
+                    Store.setInt(this@MainActivity, "accent", index)
+                    recreate()
+                }
+            }
+            val swatch = View(this).apply { background = rr(Color.parseColor(colorValues[index]), 0, 20) }
+            item.addView(swatch, lp(dp(22), dp(22)))
+            item.addView(tv(name, 9f, if (selected == index) Color.WHITE else DIM, bold = true, mono = true).apply {
+                setPadding(0, dp(7), 0, 0)
+            })
+            colorRow.addView(item, lp(0, -2, 1f).apply { if (index > 0) leftMargin = dp(7) })
+        }
+        body.addView(colorRow, lp(-1, -2))
+
+        body.addView(sectionHead("PENGALAMAN"))
+        val prefCard = card()
+        motionSw = styledSwitch().apply {
+            isChecked = Store.bool(this@MainActivity, "motion", true)
+            setOnCheckedChangeListener { _, checked -> Store.setBool(this@MainActivity, "motion", checked) }
+        }
+        prefCard.addView(switchRow("⌁", "Animasi antarmuka", "Transisi tab dan efek tekan yang lembut", motionSw))
+        body.addView(prefCard, lp(-1, -2))
+
+        body.addView(sectionHead("GAME SPACE"))
+        val gsCard = card()
+        gsAutoSw = styledSwitch().apply { setOnClickListener { gsAutoToggle(isChecked) } }
+        gsCard.addView(switchRow("▣", "Game Space otomatis", "Berjalan sendiri di latar, juga setelah HP restart", gsAutoSw))
+        body.addView(gsCard, lp(-1, -2))
+
+        body.addView(sectionHead("TENTANG"))
+        val about = card().apply { setPadding(dp(16), dp(15), dp(16), dp(15)) }
+        about.addView(tv("OPTIMEZ RIFFEX7  ·  V8.0", 12f, Color.WHITE, bold = true, mono = true))
+        about.addView(tv("Game Space independen dengan kontrol game, optimasi, HUD, dan alat sistem.", 11f, DIM).apply {
+            setPadding(0, dp(7), 0, 0)
+        })
+        about.addView(tv("Warna aksen dan preferensi disimpan di perangkat.", 10f, DIM).apply {
+            setPadding(0, dp(8), 0, 0)
+        })
+        body.addView(about, lp(-1, -2))
+        return ScrollView(this).apply { addView(body, ViewGroup.LayoutParams(-1, -2)) }
     }
 
     // ================= PAGE: TERMINAL =================
@@ -671,44 +1685,27 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         handler.post(tick)
+        handler.post(permTick)
+        if (curTab == 0) { handler.removeCallbacks(homeTick); handler.post(homeTick) }
         renderHist()
-        refreshPerms()
+        if (GS.setupDone(this) && GS.enabled(this)) GS.ensure(this)
     }
 
-    override fun onPause() { handler.removeCallbacks(tick); super.onPause() }
+    override fun onPause() {
+        handler.removeCallbacks(tick)
+        handler.removeCallbacks(permTick)
+        handler.removeCallbacks(homeTick)
+        super.onPause()
+    }
 
     override fun onDestroy() {
+        handler.removeCallbacks(optReset)
         Shizuku.removeRequestPermissionResultListener(permListener)
         super.onDestroy()
     }
 
     @Suppress("DEPRECATION")
     private fun refresh() {
-        val free = Act.freeMb(this)
-        val total = Act.totalMb(this)
-        val freeFrac = if (total > 0) free.toFloat() / total else 0f
-        val used = 1f - freeFrac
-        ramVal.text = "$free MB"
-        ramMeter.frac = freeFrac
-        ramMeter.color = if (freeFrac > 0.25f) GREEN else if (freeFrac > 0.12f) AMBER else RED
-
-        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val t = (b?.getIntExtra("temperature", 0) ?: 0) / 10f
-        tempVal.text = String.format(Locale.US, "%.1f °C", t)
-        tempMeter.frac = (t - 20f) / 30f
-        tempMeter.color = if (t >= 43f) RED else if (t >= 38f) AMBER else GREEN
-
-        hzVal.text = String.format(Locale.US, "%.0f Hz", windowManager.defaultDisplay.refreshRate)
-
-        val opt = Store.bool(this, "opt")
-        if (!boosting && System.currentTimeMillis() > doneUntil) {
-            boostView.done = false
-            boostView.progress = -1f
-            boostView.ratio = used
-            boostView.title = "BOOST"
-            boostView.sub = (if (opt) "AKTIF  " else "") + (used * 100).toInt() + "% RAM"
-        }
-
         val on = Sh.on()
         pillTv.text = if (on) "SHIZUKU READY" else "SHIZUKU OFF"
         pillDot.background = rr(if (on) GREEN else RED, 0, 5)
@@ -724,6 +1721,8 @@ class MainActivity : Activity() {
         gAwakeSw.isChecked = Store.bool(this, "g_awake")
         gHudSw.isChecked = Store.bool(this, "g_hud")
         gCrossSw.isChecked = Store.bool(this, "cross")
+        gPreSw.isChecked = Store.bool(this, "pre_opt")
+        gsAutoSw.isChecked = GS.enabled(this)
     }
 
     private fun renderHist() {
@@ -735,7 +1734,17 @@ class MainActivity : Activity() {
     private fun pingOnce() {
         thread {
             val r = Act.ping()
-            runOnUiThread { pingVal.text = "$r ms" }
+            runOnUiThread {
+                if (!isDestroyed && ::tPing.isInitialized) {
+                    val ms = r.toIntOrNull()
+                    tPing.value.text = if (ms == null) "--" else "$ms ms"
+                    tPing.sub.text = if (ms == null) "Tidak ada koneksi" else "ke 1.1.1.1"
+                    tPing.meter?.apply {
+                        frac = if (ms == null) 0f else (1f - ms / 200f).coerceIn(0f, 1f)
+                        color = if (ms == null) AMBER else if (ms < 60) GREEN else if (ms < 120) AMBER else RED
+                    }
+                }
+            }
         }
     }
 
@@ -756,55 +1765,6 @@ class MainActivity : Activity() {
         return true
     }
 
-    // ================= BOOST =================
-    private fun doBoost() {
-        if (boosting) return
-        withSh {
-            if (!Sh.ready() && !Act.hasSecure(this)) {
-                toast("Shizuku belum berjalan. Buka Shizuku, lalu start lewat Debug Nirkabel.")
-                return@withSh
-            }
-            boosting = true
-            boostView.done = false
-            boostView.progress = 0f
-            boostView.title = "..."
-            boostView.sub = "MEMULAI"
-            boostView.running(true)
-            val mode = Store.int(this, "mode", 1)
-            thread {
-                val r = Act.boost(this, mode) { pct, label ->
-                    runOnUiThread { boostView.progress = pct / 100f; boostView.sub = label.uppercase() }
-                }
-                val d = r.after - r.before
-                val stamp = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date())
-                val summary = "$stamp  •  Mode " + Act.modeNames[mode] + "\n" +
-                    r.lines.joinToString("\n") { "✓ $it" }
-                Store.setStr(this, "last", summary)
-                Store.log(this, "BOOST " + Act.modeNames[mode] + if (r.ok && d > 0) " +$d MB" else "")
-                runOnUiThread {
-                    boosting = false
-                    boostView.running(false)
-                    boostView.progress = -1f
-                    boostView.done = true
-                    if (!r.ok) {
-                        boostView.title = "GAGAL"
-                        boostView.sub = "CEK SHIZUKU"
-                    } else if (d > 0) {
-                        boostView.title = "+$d MB"
-                        boostView.sub = "RAM DIBEBASKAN"
-                    } else {
-                        boostView.title = "OK"
-                        boostView.sub = "SUDAH OPTIMAL"
-                    }
-                    doneUntil = System.currentTimeMillis() + 4500
-                    resultTv.text = summary
-                    renderHist()
-                    handler.postDelayed({ refresh() }, 4600)
-                }
-            }
-        }
-    }
-
     private fun doRestore() {
         withSh {
             thread {
@@ -812,7 +1772,7 @@ class MainActivity : Activity() {
                 Store.log(this, "RESTORE")
                 runOnUiThread {
                     toast(if (ok) "Dikembalikan ke normal." else "Sebagian gagal. Cek izin Shizuku.")
-                    resultTv.text = "Pengaturan dikembalikan ke normal."
+                    toolTv.text = "Pengaturan dikembalikan ke normal."
                     refresh(); renderHist()
                 }
             }
@@ -955,9 +1915,8 @@ class MainActivity : Activity() {
         thread {
             val on = if (Sh.ready()) Act.recording() else false
             runOnUiThread {
-                recTv.text = if (on) "● REC" else "SIAP"
-                recTv.setTextColor(if (on) RED else Color.WHITE)
-                recBtn.text = if (on) "STOP" else "MULAI REKAM"
+                recBtn.text = if (on) "● STOP REKAM" else "REKAM LAYAR"
+                recBtn.background = if (on) rr(RED, 0, 14) else rr(TILE, LINE, 14)
             }
         }
     }

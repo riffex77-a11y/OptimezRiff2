@@ -6,6 +6,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.animation.ValueAnimator
+import android.app.AppOpsManager
+import android.app.KeyguardManager
+import android.os.PowerManager
+import java.util.concurrent.atomic.AtomicBoolean
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -30,6 +34,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -46,10 +51,16 @@ import kotlin.concurrent.thread
 
 class GameSpaceService : Service() {
 
-    private val RED = Color.parseColor("#FF3B3B")
-    private val DIM = Color.parseColor("#8B8B98")
-    private val LINE = Color.parseColor("#2A2A34")
-    private val TILE = Color.parseColor("#1A1A24")
+    private val RED: Int
+        get() = when (Store.int(this, "accent", 0)) {
+            1 -> Color.parseColor("#4B91F1")
+            2 -> Color.parseColor("#35B887")
+            3 -> Color.parseColor("#A47AF5")
+            else -> Color.parseColor("#E0444E")
+        }
+    private val DIM = Color.parseColor("#96999F")
+    private val LINE = Color.parseColor("#30343A")
+    private val TILE = Color.parseColor("#22252A")
 
     private lateinit var wm: WindowManager
     private val ui = Handler(Looper.getMainLooper())
@@ -70,6 +81,12 @@ class GameSpaceService : Service() {
     private var panel: View? = null
     private var cross: View? = null
     private var hud: TextView? = null
+    private var banner: View? = null
+    private val dying = ArrayList<View>()
+    private var topOff = 0
+    private var transCount = 0
+    private var flushAt = 0L
+    private val bannerRm = Runnable { removeBanner() }
 
     // State and views used by bubble, overlays, floating window, and monitor panel.
     private var barAnim: ValueAnimator? = null
@@ -97,6 +114,18 @@ class GameSpaceService : Service() {
     private var pingTv: TextView? = null
     private var hzTv: TextView? = null
 
+    private var offCount = 0
+    private var nullCount = 0
+    private var homes: Set<String>? = null
+    private var fpsThread: HandlerThread? = null
+    private var fpsH: Handler? = null
+    private var opWatch: AppOpsManager.OnOpChangedListener? = null
+    private val pinging = AtomicBoolean(false)
+    private var hudFree = 0L
+    private var hudT = 0f
+    private var hudHz = ""
+    private var pollN = 0
+    private var lastBubbleTry = 0L
     private val envLock = Any()
     private var prevZen: String? = null
     private var prevHeads: String? = null
@@ -113,14 +142,65 @@ class GameSpaceService : Service() {
 
     private val pollTask = object : Runnable {
         override fun run() {
-            val p = try { tracker?.current() } catch (e: Throwable) { null }
-            ui.post { if (alive) onFg(p) }
-            poll?.postDelayed(this, 2000)
+            val ovOk = Settings.canDrawOverlays(this@GameSpaceService)
+            val p = if (ovOk) { try { tracker?.current() } catch (e: Throwable) { null } } else null
+            pollN++
+            val chk = pollN % 5 == 0
+            // Kebenaran dasar lewat Shizuku: pastikan game memang masih app teratas.
+            val top: String? = if (ovOk && curGame != null && pollN % 2 == 0) {
+                try { Top.read() } catch (e: Throwable) { null }
+            } else null
+            ui.post { if (alive) { onFg(p, ovOk); onTop(top); watchdog(chk) } }
+            poll?.postDelayed(this, if (Games.hasUsage(this@GameSpaceService)) 1000L else 2000L)
         }
     }
 
     private val fadeTask = Runnable {
         bubble?.animate()?.alpha(0.4f)?.setDuration(300)?.start()
+    }
+
+    // FPS dibaca tiap 1 dtk hanya saat panel/HUD terlihat. Tanpa data valid -> "--" (tidak ada angka palsu).
+    private val fpsTask = object : Runnable {
+        override fun run() {
+            val pkg = curGame
+            if (pkg != null && (panel != null || hud != null) && Sh.ready()) {
+                val f = try { Fps.read(pkg) } catch (e: Throwable) { null }
+                ui.post { applyFps(f) }
+            } else if (lastFps != "--") {
+                ui.post { applyFps(null) }
+            }
+            fpsH?.postDelayed(this, 1000)
+        }
+    }
+
+    private fun applyFps(f: Int?) {
+        lastFps = f?.toString() ?: "--"
+        fpsTv?.text = lastFps
+        renderHud()
+    }
+
+    private fun renderHud() {
+        val h = hud ?: return
+        h.text = "RAM ${hudFree}M  ${String.format(Locale.US, "%.0f", hudT)}°C  ${lastPing}ms  ${lastFps}fps  ${hudHz}Hz  " +
+            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+    }
+
+    private fun watchOps() {
+        try {
+            val am = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val l = AppOpsManager.OnOpChangedListener { _, _ -> ui.post { if (alive) watchdog(true) } }
+            am.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, l)
+            am.startWatchingMode(AppOpsManager.OPSTR_GET_USAGE_STATS, packageName, l)
+            opWatch = l
+        } catch (e: Throwable) {}
+    }
+
+    private fun unwatchOps() {
+        try {
+            val l = opWatch ?: return
+            (getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager).stopWatchingMode(l)
+        } catch (e: Throwable) {}
+        opWatch = null
     }
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -131,26 +211,72 @@ class GameSpaceService : Service() {
     }
 
     override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
-        startFg()
-        if (!Settings.canDrawOverlays(this)) {
+        try {
+            startFg()
+        } catch (e: Throwable) {
             stopSelf()
             return START_NOT_STICKY
         }
+        GS.running = true
         if (!alive) {
             alive = true
             tracker = FgTracker(this)
-            if (Store.games(this).isEmpty()) {
-                notif("Pilih minimal satu game di Optimez Riff.")
-            } else if (!Games.hasUsage(this) && !Sh.ready()) {
-                notif("Akses penggunaan belum aktif. Game tidak dapat dideteksi.")
-            } else {
-                notif("Siaga. Bubble muncul saat game pilihan dibuka.")
-            }
             pollThread = HandlerThread("riff-poll").also { it.start() }
             poll = Handler(pollThread!!.looper)
             poll?.post(pollTask)
+            fpsThread = HandlerThread("riff-fps").also { it.start() }
+            fpsH = Handler(fpsThread!!.looper)
+            fpsH?.post(fpsTask)
+            watchOps()
         }
+        reportState()
         return START_STICKY
+    }
+
+    // Layanan tetap hidup walau aplikasi dibersihkan dari recents.
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (Store.bool(this, "gs") && Settings.canDrawOverlays(this)) GS.scheduleRestart(this)
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun idleText(): String = when {
+        !Settings.canDrawOverlays(this) -> "Izin 'Tampil di atas app lain' dicabut. Ketuk untuk memulihkan."
+        Store.games(this).isEmpty() -> "Pilih minimal satu game di Optimez Riff."
+        !Games.hasUsage(this) && !Sh.ready() -> "Akses penggunaan belum aktif. Game tidak dapat dideteksi."
+        else -> "Siaga. Game Space muncul saat game pilihan dibuka."
+    }
+
+    private fun reportState() {
+        val miss = GS.required(this)
+        if (miss.isEmpty()) GS.clearMissing(this) else GS.notifyMissing(this, miss)
+        if (curGame == null) notif(idleText())
+    }
+
+    // Dipanggil tiap 2 dtk: pastikan handle tetap terpasang, dan cek izin tiap ~10 dtk.
+    private fun watchdog(checkPerms: Boolean) {
+        if (curGame == null && anyOverlay()) purgeOverlays()
+        if (checkPerms) {
+            if (!Settings.canDrawOverlays(this)) { onPermLost(); return }
+            val miss = GS.required(this)
+            if (miss.isEmpty()) GS.clearMissing(this) else GS.notifyMissing(this, miss)
+            if (curGame == null) notif(idleText())
+        }
+        val b = bubble
+        if (curGame != null && (b == null || !b.isAttachedToWindow)) {
+            val now = System.currentTimeMillis()
+            if (now - lastBubbleTry > 6000L && Settings.canDrawOverlays(this)) {
+                lastBubbleTry = now
+                bubble = null
+                bubbleLp = null
+                addBubble()
+            }
+        }
+    }
+
+    private fun onPermLost() {
+        if (curGame != null) exit(true)
+        GS.notifyMissing(this, GS.required(this))
+        notif(idleText())
     }
 
     override fun onConfigurationChanged(c: Configuration) {
@@ -161,15 +287,23 @@ class GameSpaceService : Service() {
 
     override fun onDestroy() {
         alive = false
+        GS.running = false
+        unwatchOps()
         poll?.removeCallbacksAndMessages(null)
         pollThread?.quitSafely()
+        fpsH?.removeCallbacksAndMessages(null)
+        fpsThread?.quitSafely()
         ui.removeCallbacksAndMessages(null)
+        flushPlay()
         if (curGame != null) restoreEnv()
         curGame = null
         panel?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
         bubble?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
         cross?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
         hud?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
+        clearExtras()
+        flushDying()
+        removeBanner()
         panel = null; bubble = null; cross = null; hud = null
         super.onDestroy()
     }
@@ -244,11 +378,74 @@ class GameSpaceService : Service() {
         if (v != null && v.matches(Regex("\\d+"))) v else d
 
     // ================= Deteksi game =================
-    private fun onFg(pkg: String?) {
-        if (pkg == null) return
-        if (pkg in Store.games(this)) {
+    private fun imePackage(): String = try {
+        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore("/") ?: ""
+    } catch (e: Throwable) { "" }
+
+    // Paket sementara (bayangan sistem, keyboard, dialog izin) tidak dianggap meninggalkan game.
+    private fun isTransient(pkg: String): Boolean =
+        pkg == "com.android.systemui" || pkg == "android" ||
+            pkg.contains("permissioncontroller") || pkg == imePackage()
+
+    private fun homePackages(): Set<String> {
+        homes?.let { return it }
+        val s = HashSet<String>()
+        try {
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            @Suppress("DEPRECATION")
+            for (ri in packageManager.queryIntentActivities(i, 0)) s.add(ri.activityInfo.packageName)
+        } catch (e: Throwable) {}
+        homes = s
+        return s
+    }
+
+    private fun isHome(pkg: String): Boolean = pkg in homePackages() || pkg.contains("launcher")
+
+    private fun screenActive(): Boolean = try {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        pm.isInteractive && !km.isKeyguardLocked
+    } catch (e: Throwable) { true }
+
+    // pkg: null = tidak ada data, "" = tidak ada app di depan (mis. layar mati).
+    private fun onFg(pkg: String?, ovOk: Boolean) {
+        if (!ovOk) {
+            if (curGame != null) onPermLost()
+            return
+        }
+        if (!screenActive()) {
+            if (curGame != null) exit(true)
+            return
+        }
+        if (pkg == null) {
+            if (curGame != null && ++nullCount >= 6) { nullCount = 0; exit(true) }
+            return
+        }
+        nullCount = 0
+        if (curGame != null && System.currentTimeMillis() - flushAt >= 30_000L) flushPlay()
+        if (pkg.isNotEmpty() && pkg in Store.games(this)) {
+            offCount = 0
+            transCount = 0
             if (curGame != pkg) enter(pkg)
-        } else if (curGame != null) {
+            return
+        }
+        if (curGame == null) return
+        if (pkg.isNotEmpty() && isTransient(pkg)) {
+            // Bayangan sistem / keyboard hanya sementara. Bila bertahan lama berarti game sudah ditinggalkan.
+            if (++transCount >= 8) { transCount = 0; exit() }
+            return
+        }
+        transCount = 0
+        // Kembali ke home / recents: overlay langsung hilang.
+        if (pkg.isNotEmpty() && isHome(pkg)) {
+            offCount = 0
+            exit()
+            return
+        }
+        // Lainnya: tutup bila bertahan >= 2 siklus agar tidak berkedip.
+        offCount++
+        if (offCount >= 2) {
+            offCount = 0
             exit()
         }
     }
@@ -258,27 +455,125 @@ class GameSpaceService : Service() {
         curGame = pkg
         curName = labelOf(pkg)
         sessionStart = System.currentTimeMillis()
+        flushAt = sessionStart
+        topOff = 0
+        transCount = 0
+        offCount = 0
+        nullCount = 0
+        lastFps = "--"
+        Fps.reset()
+        applyGesture(Store.bool(this, "g_gest"))
         addBubble()
+        applyFilter(Store.int(this, "g_filter", 0))
         applyCross(Store.bool(this, "cross"))
         applyHud(Store.bool(this, "g_hud"))
         applyEnv()
+        showBanner("GAME SPACE AKTIF", curName)
         notif("Bermain: $curName")
         ui.removeCallbacks(tick)
         ui.post(tick)
         if (Store.bool(this, "g_auto", true)) autoBoost(pkg)
     }
 
-    private fun exit() {
+    private fun exit(silent: Boolean = false) {
+        flushPlay()
         val mins = (System.currentTimeMillis() - sessionStart) / 60000
         curGame = null
-        hidePanel()
-        removeBubble()
-        applyCross(false)
-        applyHud(false)
+        topOff = 0
+        transCount = 0
+        offCount = 0
+        purgeOverlays()
         restoreEnv()
         ui.removeCallbacks(tick)
-        notif("Siaga. Bubble muncul otomatis saat game dibuka.")
-        toast("Game Space ditutup. Sesi $mins menit")
+        notif(idleText())
+        lastFps = "--"
+        if (!silent) toast("Game Space ditutup. Sesi $mins menit")
+        // Jaring pengaman: bila ada overlay yang tertinggal karena balapan, bersihkan lagi sesaat kemudian.
+        ui.postDelayed({ if (alive && curGame == null) purgeOverlays() }, 600)
+    }
+
+    // Bersihkan SEMUA overlay (handle, panel, banner, crosshair, HUD, filter, kunci gestur, jendela).
+    private fun purgeOverlays() {
+        hidePanel()
+        flushDying()
+        removeBubble()
+        removeBanner()
+        applyCross(false)
+        applyHud(false)
+        clearExtras()
+    }
+
+    private fun flushDying() {
+        for (v in ArrayList(dying)) { try { wm.removeView(v) } catch (e: Throwable) {} }
+        dying.clear()
+    }
+
+    private fun anyOverlay(): Boolean =
+        bubble != null || panel != null || cross != null || hud != null || banner != null ||
+            filterV != null || gestL != null || gestR != null || floatV != null || dying.isNotEmpty()
+
+    // Pemeriksa silang: app teratas menurut sistem bukan game, dan bukan paket sementara -> tutup.
+    private fun onTop(top: String?) {
+        val g = curGame ?: return
+        if (top == null) return
+        if (top == g || top in Store.games(this)) { topOff = 0; return }
+        if (isTransient(top)) return
+        if (++topOff >= 2) { topOff = 0; exit() }
+    }
+
+    private fun flushPlay() {
+        val g = curGame ?: return
+        val now = System.currentTimeMillis()
+        val secs = (now - flushAt) / 1000
+        if (secs > 0L) { Play.add(this, g, secs); flushAt = now }
+    }
+
+    private fun removeBanner() {
+        ui.removeCallbacks(bannerRm)
+        banner?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
+        banner = null
+    }
+
+    // Banner kecil di atas layar saat game terdeteksi. Hilang sendiri; ikut dibersihkan saat keluar game.
+    private fun showBanner(title: String, sub: String) {
+        val g = curGame ?: return
+        removeBanner()
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.HORIZONTAL
+        box.gravity = Gravity.CENTER_VERTICAL
+        box.setPadding(dp(12), dp(9), dp(18), dp(9))
+        box.background = GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Color.parseColor("#F2111115"), Color.parseColor("#F22A0C14"))
+        ).apply {
+            cornerRadius = dp(16).toFloat()
+            setStroke(dp(1), RED)
+        }
+        val ic = ImageView(this)
+        try { ic.setImageDrawable(packageManager.getApplicationIcon(g)) } catch (e: Throwable) { ic.setImageResource(R.drawable.ic_logo) }
+        box.addView(ic, LinearLayout.LayoutParams(dp(30), dp(30)))
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(dp(10), 0, 0, 0)
+        col.addView(tv(title, 11f, Color.WHITE, bold = true))
+        col.addView(tv(sub, 9f, DIM, mono = true))
+        box.addView(col)
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, otype(),
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(26)
+        }
+        try { wm.addView(box, lp) } catch (e: Throwable) { return }
+        banner = box
+        box.alpha = 0f
+        box.translationY = -dp(40).toFloat()
+        box.animate().alpha(1f).translationY(0f).setDuration(300).setInterpolator(OvershootInterpolator(1.1f)).start()
+        ui.postDelayed({ banner?.animate()?.alpha(0f)?.translationY(-dp(18).toFloat())?.setDuration(240)?.start() }, 2300)
+        ui.postDelayed(bannerRm, 2700)
     }
 
     private fun autoBoost(pkg: String) {
@@ -297,16 +592,18 @@ class GameSpaceService : Service() {
 
     // ================= Lingkungan game (DND, popup, layar) =================
     private fun applyEnv() {
+        val calls = Store.bool(this, "g_calls")
         val dnd = Store.bool(this, "g_dnd")
+        val zen = if (calls) "2" else if (dnd) "1" else null
         val heads = Store.bool(this, "g_heads", true)
         thread {
             synchronized(envLock) {
                 if (!Sh.ready()) return@thread
-                if (dnd && !appliedDnd) {
+                if (zen != null) {
                     if (prevZen == null) prevZen = Sh.run("settings get global zen_mode").second
-                    Sh.ok("settings put global zen_mode 1")
+                    Sh.ok("settings put global zen_mode $zen")
                     appliedDnd = true
-                } else if (!dnd && appliedDnd) {
+                } else if (appliedDnd) {
                     Sh.ok("settings put global zen_mode " + backVal(prevZen, "0"))
                     appliedDnd = false
                 }
@@ -349,95 +646,84 @@ class GameSpaceService : Service() {
         try { wm.updateViewLayout(v, lp) } catch (e: Throwable) {}
     }
 
-    // ================= Bubble (garis tepi ROG) =================
-    private fun bubbleW(open: Boolean) = if (open) dp(44) else dp(14)
-
+    // ================= Bottom swipe handle (ROG-style) =================
+    // Handle ditempatkan di tengah bawah agar tidak bertabrakan dengan gesture navigation.
     private fun addBubble() {
         if (bubble != null) return
-        val dm = resources.displayMetrics
-        val left = Store.int(this, "bs", 1) == 0
-        val h = dp(64)
-        val tab = EdgeTab(this, !left)
+        val handle = HandleView(this, RED)
         val lp = WindowManager.LayoutParams(
-            bubbleW(false), h, otype(),
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, otype(),
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
-        )
-        lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = if (left) 0 else dm.widthPixels - lp.width
-        lp.y = Store.int(this, "by", dm.heightPixels / 3).coerceIn(0, maxOf(0, dm.heightPixels - h))
-
-        val slop = ViewConfiguration.get(this).scaledTouchSlop
-        var sx = 0f; var sy = 0f; var oy = 0; var moved = false
-        tab.setOnTouchListener { _, e ->
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(12)
+        }
+        var downY = 0f
+        var downX = 0f
+        var opened = false
+        handle.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     ui.removeCallbacks(fadeTask)
-                    bubbleExpand(true)
-                    sx = e.rawX; sy = e.rawY; oy = lp.y; moved = false
+                    downY = e.rawY
+                    downX = e.rawX
+                    opened = false
+                    v.animate().alpha(1f).setDuration(80).start()
+                    true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - sx; val dy = e.rawY - sy
-                    if (!moved && (Math.abs(dx) > slop || Math.abs(dy) > slop)) moved = true
-                    if (moved) {
-                        lp.y = (oy + dy).toInt().coerceIn(0, maxOf(0, dm.heightPixels - h))
-                        try { wm.updateViewLayout(tab, lp) } catch (ex: Throwable) {}
+                    val dy = e.rawY - downY
+                    if (!opened && dy < -dp(18)) {
+                        opened = true
+                        showPanel()
                     }
+                    true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (moved) snap(e.rawX) else showPanel()
-                    ui.postDelayed(fadeTask, 2500)
+                    val dy = e.rawY - downY
+                    val dx = e.rawX - downX
+                    if (!opened && kotlin.math.abs(dy) < dp(12) && kotlin.math.abs(dx) < dp(24)) showPanel()
+                    ui.postDelayed(fadeTask, 3000)
+                    true
                 }
-                MotionEvent.ACTION_CANCEL -> ui.postDelayed(fadeTask, 2500)
+                MotionEvent.ACTION_CANCEL -> {
+                    ui.postDelayed(fadeTask, 3000)
+                    true
+                }
+                else -> true
             }
-            true
         }
         try {
-            wm.addView(tab, lp)
-            bubble = tab
+            wm.addView(handle, lp)
+            bubble = handle
             bubbleLp = lp
+            handle.alpha = 0f
+            handle.translationY = dp(20).toFloat()
+            handle.animate().alpha(1f).translationY(0f).setDuration(280)
+                .setInterpolator(OvershootInterpolator(1.2f)).start()
         } catch (e: Throwable) {
             bubble = null
             bubbleLp = null
-            notif("Bubble gagal ditampilkan: ${e.message ?: "izin overlay / sistem"}")
+            notif("Handle Game Space gagal ditampilkan: ${e.message ?: "izin overlay / sistem"}")
             return
         }
         applyAwake()
-        ui.postDelayed(fadeTask, 3000)
+        ui.postDelayed(fadeTask, 4000)
     }
 
+    // Handle bawah tidak perlu animasi melebar atau snap ke sisi layar.
     private fun bubbleExpand(open: Boolean) {
-        val lp = bubbleLp ?: return
-        val v = bubble ?: return
-        val dm = resources.displayMetrics
-        val left = Store.int(this, "bs", 1) == 0
-        barAnim?.cancel()
-        val a = ValueAnimator.ofInt(lp.width, bubbleW(open))
-        a.duration = 140
-        a.addUpdateListener {
-            lp.width = it.animatedValue as Int
-            lp.x = if (left) 0 else dm.widthPixels - lp.width
-            try { wm.updateViewLayout(v, lp) } catch (e: Throwable) {}
-        }
-        barAnim = a
-        a.start()
+        bubble?.animate()?.alpha(if (open) 1f else 0.55f)?.setDuration(120)?.start()
     }
 
     private fun snap(rawX: Float? = null) {
+        // Posisi handle selalu di tengah bawah agar terpisah dari area navigasi gestur.
         val lp = bubbleLp ?: return
         val v = bubble ?: return
-        val dm = resources.displayMetrics
-        val wasLeft = Store.int(this, "bs", 1) == 0
-        val left = if (rawX != null) rawX < dm.widthPixels / 2f else wasLeft
-        lp.y = lp.y.coerceIn(0, maxOf(0, dm.heightPixels - lp.height))
-        Store.setInt(this, "by", lp.y)
-        if (left != wasLeft) {
-            Store.setInt(this, "bs", if (left) 0 else 1)
-            removeBubble()
-            addBubble()
-            return
-        }
-        lp.x = if (left) 0 else dm.widthPixels - lp.width
+        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        lp.x = 0
+        lp.y = dp(12)
         try { wm.updateViewLayout(v, lp) } catch (e: Throwable) {}
     }
 
@@ -595,9 +881,29 @@ class GameSpaceService : Service() {
             t.background = rr(Color.parseColor("#AA000000"), 0, 10)
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, otype(),
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT
-            ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = dp(6) }
+            ).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                x = Store.int(this@GameSpaceService, "hud_x", 0)
+                y = Store.int(this@GameSpaceService, "hud_y", dp(6))
+            }
+            var sx = 0f; var sy = 0f; var ox = 0; var oy = 0
+            t.setOnTouchListener { view, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y; true }
+                    MotionEvent.ACTION_MOVE -> {
+                        lp.x = ox + (e.rawX - sx).toInt()
+                        lp.y = (oy + (e.rawY - sy).toInt()).coerceAtLeast(0)
+                        try { wm.updateViewLayout(view, lp) } catch (_: Throwable) {}
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        Store.setInt(this, "hud_x", lp.x); Store.setInt(this, "hud_y", lp.y); true
+                    }
+                    else -> true
+                }
+            }
             wm.addView(t, lp)
             hud = t
         }
@@ -829,7 +1135,7 @@ class GameSpaceService : Service() {
             return r
         }
         val cRam = cell("RAM FREE", null)
-        val cFps = cell("FPS ~", null)
+        val cFps = cell("FPS", null)
         val cHz = cell("DISPLAY", null)
         val tg = LineGraph(this); val pg = LineGraph(this)
         val cTemp = cell("TEMP", tg)
@@ -913,7 +1219,7 @@ class GameSpaceService : Service() {
         body.addView(grid(listOf(dndT, popT, callT, gestT, awakeT, crossT, filT, hudT), cols))
 
         // ---- Alat ----
-        val boostT = Tile("⚡", "BOOST RAM") boost@{ t ->
+        val boostT = Tile("↯", "BOOST RAM") boost@{ t ->
             if (needSh()) return@boost
             t.text("...")
             thread {
@@ -1054,7 +1360,7 @@ class GameSpaceService : Service() {
         wrap.translationY = wrapDY
         root.animate().alpha(1f).setDuration(200).start()
         wrap.animate().translationX(0f).translationY(0f).setDuration(260)
-            .setInterpolator(DecelerateInterpolator()).start()
+            .setInterpolator(OvershootInterpolator(0.5f)).start()
 
         updateStats()
     }
@@ -1066,14 +1372,24 @@ class GameSpaceService : Service() {
         wrapV = null
         subTv = null; ramTv = null; tempTv = null; pingTv = null; hzTv = null
         fpsTv = null; cpuTv = null; tempGraph = null; pingGraph = null; infoTv = null
-        p.animate().alpha(0f).setDuration(180).withEndAction {
+        if (curGame == null) {
+            // Keluar dari game: hapus langsung, tanpa menunggu animasi (animasi yang dibatalkan tidak memanggil endAction).
+            p.animate().cancel()
             try { wm.removeView(p) } catch (e: Throwable) {}
-        }.start()
-        w?.animate()?.translationX(wrapDX)?.translationY(wrapDY)?.setDuration(180)?.start()
+            return
+        }
+        dying.add(p)
+        val rm = Runnable {
+            if (dying.remove(p)) { try { wm.removeView(p) } catch (e: Throwable) {} }
+        }
+        p.animate().alpha(0f).setDuration(160).withEndAction(rm).start()
+        ui.postDelayed(rm, 450)
+        w?.animate()?.translationX(wrapDX)?.translationY(wrapDY)?.setDuration(160)?.start()
     }
 
     @Suppress("DEPRECATION")
     private fun updateStats() {
+        if (panel == null && hud == null) return   // tidak ada yang ditampilkan -> tidak perlu bekerja
         val free = Act.freeMb(this)
         val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val t = (b?.getIntExtra("temperature", 0) ?: 0) / 10f
@@ -1090,30 +1406,34 @@ class GameSpaceService : Service() {
         tempGraph?.push(t)
         hzTv?.text = "$hzs Hz"
         subTv?.text = "SESI $sess  •  BAT $pct%"
-        hud?.text = "RAM ${free}M  ${String.format(Locale.US, "%.0f", t)}°C  ${lastPing}ms  ${lastFps}fps  ${hzs}Hz  " +
-            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        hudFree = free
+        hudT = t
+        hudHz = hzs
+        renderHud()
 
-        val pkg = curGame
-        val wantFps = pkg != null && (panel != null || hud != null)
         val wantCpu = panel != null
-        thread {
-            val ms = Act.ping()
-            val fps = if (wantFps && pkg != null) Fps.read(pkg) else null
-            val cpu = if (wantCpu) Cpu.maxMhz() else null
-            ui.post {
-                lastPing = ms
-                pingTv?.text = "$ms ms"
-                ms.toIntOrNull()?.let { pingGraph?.push(it.toFloat()) }
-                if (fps != null) lastFps = fps.toString()
-                fpsTv?.text = fps?.toString() ?: "--"
-                val cv = cpuTv
-                if (cv != null) {
-                    if (cpu != null) {
-                        cv.text = String.format(Locale.US, "CPU  %.2f GHz", cpu / 1000f)
-                        cv.visibility = View.VISIBLE
-                    } else {
-                        cv.visibility = View.GONE
+        if (pinging.compareAndSet(false, true)) {
+            thread {
+                try {
+                    val ms = Act.ping()
+                    val cpu = if (wantCpu) Cpu.maxMhz() else null
+                    ui.post {
+                        lastPing = ms
+                        pingTv?.text = "$ms ms"
+                        ms.toIntOrNull()?.let { pingGraph?.push(it.toFloat()) }
+                        renderHud()
+                        val cv = cpuTv
+                        if (cv != null) {
+                            if (cpu != null) {
+                                cv.text = String.format(Locale.US, "CPU  %.2f GHz", cpu / 1000f)
+                                cv.visibility = View.VISIBLE
+                            } else {
+                                cv.visibility = View.GONE
+                            }
+                        }
                     }
+                } finally {
+                    pinging.set(false)
                 }
             }
         }

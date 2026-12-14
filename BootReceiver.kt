@@ -3,22 +3,16 @@ package com.optimez.riff
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import android.provider.Settings
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        if (i.action != Intent.ACTION_BOOT_COMPLETED) return
+        val a = i.action
+        if (a != Intent.ACTION_BOOT_COMPLETED && a != Intent.ACTION_MY_PACKAGE_REPLACED) return
         if (Store.bool(c, "auto") && Act.hasSecure(c)) {
             if (Store.bool(c, "opt")) Act.anim(c, true)
             Act.touch(c, Store.int(c, "tp", 0))
         }
-        if (Store.bool(c, "gs") && Settings.canDrawOverlays(c)) {
-            try {
-                val s = Intent(c, GameSpaceService::class.java)
-                if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(s) else c.startService(s)
-            } catch (e: Throwable) {
-            }
-        }
+        // Game Space: nyalakan lagi otomatis; kalau izin hilang, kirim pemberitahuan pemulihan.
+        if (GS.enabled(c)) GS.ensure(c)
     }
 }
