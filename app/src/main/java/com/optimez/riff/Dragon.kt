@@ -47,6 +47,12 @@ class DragonOrb(c: Context, private val accent: Int) : View(c) {
     var target = 0f
         set(v) { field = v.coerceIn(0f, 1f); invalidate() }
 
+    // Skor kesiapan 0..100 (tampil saat diam); -1 bila belum terhitung.
+    var score = -1
+        set(v) { field = v; invalidate() }
+    var scoreColor = Color.WHITE
+        set(v) { field = v; invalidate() }
+
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 4f * d; color = Color.parseColor("#2A2E34")
     }
@@ -105,7 +111,7 @@ class DragonOrb(c: Context, private val accent: Int) : View(c) {
         last = now
         val t = now / 1000f
         val k = minOf(1f, dt * 5f)
-        val goal: Float = if (state == RUN) target else if (state == DONE) 1f else 0f
+        val goal: Float = if (state == RUN) target else if (state == DONE) 1f else if (score >= 0) score / 100f else 0f
         shown += (goal - shown) * k
         val speed: Float = if (state == RUN) 1.6f + 3.2f * shown else if (state == DONE) 0.7f else 0.55f
         ang += speed * dt
@@ -125,11 +131,23 @@ class DragonOrb(c: Context, private val accent: Int) : View(c) {
         orb.alpha = (110 + 145 * glow).toInt().coerceIn(0, 255)
         cv.drawCircle(cx, cy, r0, orb)
 
+        // percikan api naik dari bola saat bekerja
+        if (state == RUN) {
+            for (i in 0..13) {
+                val ph = (t * 0.7f + i * 0.0714f) % 1f
+                val a = i * 2.399f + t * 0.3f
+                val rp = r0 + ph * (rad * 0.70f - r0)
+                flame.color = mx(Color.parseColor("#FFD36B"), accent, ph)
+                flame.alpha = (230 * (1f - ph)).toInt().coerceIn(0, 255)
+                cv.drawCircle(cx + rp * cos(a), cy + rp * sin(a), (1.2f + 1.6f * (1f - ph)) * d, flame)
+            }
+        }
+
         // cincin progres
         rf.set(cx - rr, cy - rr, cx + rr, cy + rr)
         cv.drawCircle(cx, cy, rr, track)
         if (shown > 0.004f) {
-            arc.color = if (good) OK else accent
+            arc.color = if (good) OK else if (state == IDLE && score >= 0) scoreColor else accent
             cv.drawArc(rf, -90f, 360f * shown, false, arc)
         }
 
@@ -222,9 +240,16 @@ class DragonOrb(c: Context, private val accent: Int) : View(c) {
                 cv.drawText("SIAP", cx, cy + 20f * d, txt)
             }
             else -> {
-                Ico.draw(cv, Ico.BOLT, cx, cy - 6f * d, 30f * d, Color.WHITE)
-                sub.textSize = 8f * sp
-                cv.drawText("OPTIMIZE", cx, cy + 22f * d, sub)
+                if (score >= 0) {
+                    txt.textSize = 32f * sp
+                    cv.drawText((shown * 100f + 0.5f).toInt().toString(), cx, cy - (txt.ascent() + txt.descent()) / 2f - 5f * d, txt)
+                    sub.textSize = 8f * sp
+                    cv.drawText("SKOR", cx, cy + 22f * d, sub)
+                } else {
+                    Ico.draw(cv, Ico.BOLT, cx, cy - 6f * d, 30f * d, Color.WHITE)
+                    sub.textSize = 8f * sp
+                    cv.drawText("OPTIMIZE", cx, cy + 22f * d, sub)
+                }
             }
         }
         postInvalidateOnAnimation()
