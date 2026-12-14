@@ -60,6 +60,11 @@ object Store {
 
     fun setGames(c: Context, s: Set<String>) = setStr(c, "games", s.joinToString(","))
 
+    fun favorites(c: Context): Set<String> =
+        str(c, "game_favorites").split(",").filter { it.isNotBlank() }.toSet()
+
+    fun setFavorites(c: Context, s: Set<String>) = setStr(c, "game_favorites", s.joinToString(","))
+
     fun hist(c: Context): List<String> =
         (p(c).getString("hist", "") ?: "").split("\n").filter { it.isNotBlank() }
 
@@ -67,6 +72,51 @@ object Store {
         val stamp = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date())
         val l = listOf("$stamp  $t") + hist(c)
         p(c).edit().putString("hist", l.take(30).joinToString("\n")).apply()
+    }
+}
+
+
+/** Backup lokal preferensi OptimezRiff. */
+object PrefBackup {
+    private const val FORMAT = 1
+    private const val PREFS = "riff"
+    fun create(c: Context): String {
+        val values = org.json.JSONObject()
+        for ((key, value) in c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all) {
+            when (value) {
+                is String -> values.put(key, value)
+                is Boolean, is Int, is Long, is Float, is Double -> values.put(key, value)
+                is Set<*> -> values.put(key, org.json.JSONArray(value.filterIsInstance<String>()))
+            }
+        }
+        return org.json.JSONObject().put("format", FORMAT).put("application", c.packageName)
+            .put("createdAt", System.currentTimeMillis()).put("values", values).toString(2)
+    }
+    fun restore(c: Context, raw: String): Pair<Boolean, String> {
+        return try {
+        if (raw.length > 2_000_000) return Pair(false, "File backup terlalu besar.")
+        val root = org.json.JSONObject(raw)
+        if (root.optInt("format", -1) != FORMAT) return Pair(false, "Versi format backup tidak didukung.")
+        if (root.optString("application") != c.packageName) return Pair(false, "Backup bukan milik OptimezRiff.")
+        val values = root.optJSONObject("values") ?: return Pair(false, "Data backup tidak ditemukan.")
+        val editor = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear()
+        val keys = values.keys(); var count = 0
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (!key.matches(Regex("[A-Za-z0-9_.-]{1,180}"))) continue
+            when (val v = values.get(key)) {
+                is String -> editor.putString(key, v.take(100_000))
+                is Boolean -> editor.putBoolean(key, v)
+                is Int -> editor.putInt(key, v)
+                is Long -> editor.putLong(key, v)
+                is Double -> editor.putFloat(key, v.toFloat())
+                is org.json.JSONArray -> { val set = LinkedHashSet<String>(); for (i in 0 until v.length()) if (!v.isNull(i)) set.add(v.optString(i).take(500)); editor.putStringSet(key, set) }
+                else -> continue
+            }; count++
+        }
+        if (count == 0) return Pair(false, "Backup kosong atau tidak valid.")
+        if (!editor.commit()) Pair(false, "Gagal menyimpan data backup.") else Pair(true, "$count item preferensi berhasil dipulihkan.")
+        } catch (e: Throwable) { Pair(false, "File backup rusak atau tidak valid.") }
     }
 }
 
@@ -216,8 +266,9 @@ object Act {
             n = t.size
             if (t.isNotEmpty()) Sh.run(t.joinToString("; ") { "am kill $it" })
         }
-        Sh.run("am kill-all")
-        Thread.sleep(900)
+        // Hanya hentikan paket cached pihak ketiga yang lolos filter dan daftar proteksi.
+        // Hindari `am kill-all` karena dapat menghentikan layanan sistem/aplikasi lain.
+        Thread.sleep(500)
         return Triple(before, freeMb(c), n)
     }
 
@@ -296,13 +347,14 @@ object Act {
 
     fun recStop(): Boolean = Sh.ok("kill -2 \$(pidof screenrecord)")
 
+    // Ini mengukur waktu koneksi TCP ke resolver publik, bukan ICMP atau ping server game.
+    // use{} memastikan socket selalu ditutup, termasuk ketika connect() gagal.
     fun ping(): String = try {
-        val sk = Socket()
-        val st = System.nanoTime()
-        sk.connect(InetSocketAddress("1.1.1.1", 53), 1500)
-        val ms = (System.nanoTime() - st) / 1_000_000
-        sk.close()
-        "$ms"
+        Socket().use { sk ->
+            val st = System.nanoTime()
+            sk.connect(InetSocketAddress("1.1.1.1", 53), 1500)
+            ((System.nanoTime() - st) / 1_000_000).toString()
+        }
     } catch (e: Throwable) { "--" }
 }
 
@@ -325,6 +377,23 @@ object Games {
             out.add(AppItem(pkg, ri.loadLabel(pm).toString(), game))
         }
         return out.sortedWith(compareByDescending<AppItem> { it.isGame }.thenBy { it.name.lowercase() })
+    }
+
+    // Baca nama dan penanda game langsung dari PackageManager untuk paket yang dipilih.
+    // Paket yang sudah di-uninstall dilewati.
+    fun resolve(c: Context, pkgs: Collection<String>): List<AppItem> {
+        val pm = c.packageManager
+        val out = ArrayList<AppItem>()
+        for (pkg in pkgs) {
+            try {
+                val ai = pm.getApplicationInfo(pkg, 0)
+                val game = (ai.flags and ApplicationInfo.FLAG_IS_GAME) != 0 ||
+                    (Build.VERSION.SDK_INT >= 26 && ai.category == ApplicationInfo.CATEGORY_GAME)
+                out.add(AppItem(pkg, pm.getApplicationLabel(ai).toString(), game))
+            } catch (e: Throwable) {
+            }
+        }
+        return out.sortedBy { it.name.lowercase() }
     }
 
     @Suppress("DEPRECATION")

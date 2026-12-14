@@ -1,10 +1,8 @@
 package com.optimez.riff
 
-import android.app.ActivityManager
 import android.app.usage.StorageStatsManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Environment
 import android.os.Process
@@ -141,43 +139,6 @@ object Optimizer {
         return (if (m.groupValues[2].equals("m", true)) v * 1024 else v).toInt()
     }
 
-    private fun protectedPkgs(c: Context, keep: Set<String>): Set<String> {
-        val s = HashSet<String>(keep)
-        s.add(c.packageName)
-        s.add("moe.shizuku.privileged.api")
-        try {
-            val home = c.packageManager.resolveActivity(
-                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0
-            )
-            home?.activityInfo?.packageName?.let { s.add(it) }
-        } catch (e: Throwable) {}
-        try {
-            Settings.Secure.getString(c.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-                ?.substringBefore("/")?.let { s.add(it) }
-        } catch (e: Throwable) {}
-        return s
-    }
-
-    // Tanpa Shizuku: minta sistem menghentikan proses latar aplikasi pihak ketiga (hanya yang aman dihentikan).
-    @Suppress("DEPRECATION")
-    private fun killNoShell(c: Context, keep: Set<String>): Int {
-        val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val prot = protectedPkgs(c, keep)
-        var n = 0
-        try {
-            val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val seen = HashSet<String>()
-            for (ri in c.packageManager.queryIntentActivities(q, 0)) {
-                val ai = ri.activityInfo.applicationInfo
-                val pkg = ai.packageName
-                if (pkg in prot || !seen.add(pkg)) continue
-                if ((ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0) continue
-                try { am.killBackgroundProcesses(pkg); n++ } catch (e: Throwable) {}
-            }
-        } catch (e: Throwable) {}
-        return n
-    }
-
     /**
      * Jalankan di thread background.
      * onProgress(0..1, label): naik hanya saat pekerjaan nyata selesai.
@@ -288,10 +249,9 @@ object Optimizer {
                     mark(B, St.OK, if (killed > 0) "$killed app dihentikan" else "Tidak ada proses latar berlebih")
                 } else mark(B, St.FAIL, "Gagal membersihkan proses")
             } else {
-                val n = killNoShell(app, keepSet)
-                Thread.sleep(700)
-                if (n > 0) mark(B, St.PART, "Permintaan henti dikirim ke $n app (terbatas tanpa Shizuku)")
-                else mark(B, St.SKIP, "Tidak ada app yang bisa dihentikan")
+                // Jangan mengirim killBackgroundProcesses ke seluruh aplikasi pihak ketiga.
+                // Android mengelola proses latar sendiri; pemaksaan dapat memutus sinkronisasi.
+                mark(B, St.SKIP, "Dikelola Android · tidak menghentikan aplikasi secara paksa")
             }
         } catch (e: Throwable) {
             mark(B, St.FAIL, "Gagal: " + (e.message ?: "error").take(40))
