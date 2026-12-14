@@ -126,3 +126,73 @@ object Rep {
         Sh.ok("kill \$(cat $D/.buf/pid) 2>/dev/null; kill -2 \$(pidof screenrecord) 2>/dev/null; rm -f $D/.buf/seg_*.mp4")
     }
 }
+
+// Catatan waktu bermain per hari per game (disimpan di Store "playlog": hari|paket|detik).
+object Play {
+    private val df = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+
+    private fun day(back: Int): String {
+        val c = java.util.Calendar.getInstance()
+        c.add(java.util.Calendar.DAY_OF_YEAR, -back)
+        return df.format(c.time)
+    }
+
+    @Synchronized
+    fun add(c: android.content.Context, pkg: String, secs: Long) {
+        if (secs <= 0L) return
+        val d = day(0)
+        val lines = Store.str(c, "playlog").split("\n").filter { it.isNotBlank() }.toMutableList()
+        var found = false
+        for (i in lines.indices) {
+            val p = lines[i].split("|")
+            if (p.size == 3 && p[0] == d && p[1] == pkg) {
+                lines[i] = d + "|" + pkg + "|" + ((p[2].toLongOrNull() ?: 0L) + secs)
+                found = true
+                break
+            }
+        }
+        if (!found) lines.add(d + "|" + pkg + "|" + secs)
+        Store.setStr(c, "playlog", lines.takeLast(300).joinToString("\n"))
+    }
+
+    // 7 hari terakhir, indeks 6 = hari ini.
+    @Synchronized
+    fun week(c: android.content.Context): LongArray {
+        val out = LongArray(7)
+        val days = (0..6).map { day(it) }
+        for (l in Store.str(c, "playlog").split("\n")) {
+            val p = l.split("|")
+            if (p.size != 3) continue
+            val i = days.indexOf(p[0])
+            if (i >= 0) out[6 - i] = out[6 - i] + (p[2].toLongOrNull() ?: 0L)
+        }
+        return out
+    }
+
+    @Synchronized
+    fun todayTop(c: android.content.Context): Pair<String, Long>? {
+        val d = day(0)
+        var best: Pair<String, Long>? = null
+        for (l in Store.str(c, "playlog").split("\n")) {
+            val p = l.split("|")
+            if (p.size != 3 || p[0] != d) continue
+            val s = p[2].toLongOrNull() ?: continue
+            val b = best
+            if (b == null || s > b.second) best = Pair(p[1], s)
+        }
+        return best
+    }
+
+    @Synchronized
+    fun dayLabels(): List<String> {
+        val names = "MSSRKJS"
+        return (6 downTo 0).map {
+            val c = java.util.Calendar.getInstance()
+            c.add(java.util.Calendar.DAY_OF_YEAR, -it)
+            names[c.get(java.util.Calendar.DAY_OF_WEEK) - 1].toString()
+        }
+    }
+
+    fun dur(secs: Long): String =
+        if (secs >= 3600L) (secs / 3600L).toString() + "j " + ((secs % 3600L) / 60L) + "m" else (secs / 60L).toString() + "m"
+}

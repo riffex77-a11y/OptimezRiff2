@@ -342,72 +342,61 @@ object Games {
         Sh.ready() && Sh.ok("appops set ${c.packageName} GET_USAGE_STATS allow")
 }
 
+// Pembaca app teratas lewat Shizuku (kebenaran dasar untuk memastikan game benar-benar masih di depan).
+object Top {
+    private val re = Regex("""u\d+\s+([A-Za-z0-9_.]+)/""")
+
+    fun read(): String? {
+        if (!Sh.ready()) return null
+        val r = Sh.run("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | head -n 2")
+        if (r.first != 0) return null
+        return re.find(r.second)?.groupValues?.get(1)
+    }
+}
+
 // Melacak aplikasi yang sedang di depan. Panggil dari thread background.
+// v7.5: status per paket. Paket dianggap di depan bila RESUMED terakhirnya lebih baru dari PAUSED/STOPPED/DESTROYED
+// terakhirnya. Bila tidak ada paket yang di depan hasilnya "" (bukan paket lama yang basi).
 class FgTracker(private val c: Context) {
     private var last: String? = null
     private var lastQuery = 0L
-    private var lastFgT = 0L
-    private var lastBgT = 0L
-    private var lastBgPkg: String? = null
+    private val resT = HashMap<String, Long>()
+    private val pauT = HashMap<String, Long>()
 
-    /** Returns the most recently resumed package. Must be called off the main thread. */
     @Suppress("DEPRECATION")
     fun current(): String? {
         val now = System.currentTimeMillis()
-
-        // UsageEvents is the preferred source. ACTIVITY_RESUMED is the modern event;
-        // MOVE_TO_FOREGROUND is retained for older Android versions and some OEMs.
         if (Games.hasUsage(c)) {
             try {
                 val usm = c.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-                val begin = if (lastQuery == 0L) now - 24 * 60 * 60_000L
-                            else maxOf(0L, lastQuery - 10_000L)
+                val begin = if (lastQuery == 0L) now - 24 * 60 * 60_000L else maxOf(0L, lastQuery - 15_000L)
                 val events = usm.queryEvents(begin, now)
-                val event = UsageEvents.Event()
-                var newestTime = -1L
-                var newestPackage: String? = null
+                val ev = UsageEvents.Event()
                 while (events.hasNextEvent()) {
-                    events.getNextEvent(event)
-                    val isForeground = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
-                            event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
-                    } else {
-                        event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+                    events.getNextEvent(ev)
+                    val p = ev.packageName ?: continue
+                    val t = ev.timeStamp
+                    when (ev.eventType) {
+                        1 -> if (t >= (resT[p] ?: 0L)) resT[p] = t              // RESUMED / MOVE_TO_FOREGROUND
+                        2, 23, 24 -> if (t >= (pauT[p] ?: 0L)) pauT[p] = t      // PAUSED / STOPPED / DESTROYED
                     }
-                    if (event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND && event.timeStamp >= lastBgT) {
-                        lastBgT = event.timeStamp
-                        lastBgPkg = event.packageName
-                    }
-                    if (isForeground && event.timeStamp >= newestTime) {
-                        newestTime = event.timeStamp
-                        newestPackage = event.packageName
-                    }
-                }
-                if (!newestPackage.isNullOrBlank()) {
-                    last = newestPackage
-                    if (newestTime > lastFgT) lastFgT = newestTime
                 }
                 lastQuery = now
+                var best: String? = null
+                var bestT = -1L
+                for ((p, rt) in resT) {
+                    if (rt >= (pauT[p] ?: 0L) && rt > bestT) { best = p; bestT = rt }
+                }
+                if (best != null) { last = best; return best }
+                if (!Sh.ready()) { last = ""; return "" }
             } catch (_: Throwable) {
-                // Continue to the Shizuku fallback below instead of returning a stale/null value.
-            }
-            if (!last.isNullOrBlank()) {
-                // App terakhir sudah ke latar dan tidak ada yang menggantikan (mis. layar mati) -> "" (tidak ada).
-                if (lastBgPkg == last && lastBgT > lastFgT) return ""
-                return last
+                // lanjut ke fallback Shizuku
             }
         }
 
-        // Fallback for devices where UsageEvents is unavailable or returns no events.
         if (Sh.ready()) {
-            try {
-                val r = Sh.run("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | head -n 2")
-                val m = Regex("""u\d+\s+([A-Za-z0-9_.]+)/""").find(r.second)
-                if (m != null) {
-                    last = m.groupValues[1]
-                    return last
-                }
-            } catch (_: Throwable) {}
+            val t = try { Top.read() } catch (_: Throwable) { null }
+            if (t != null) { last = t; return t }
         }
         return last
     }

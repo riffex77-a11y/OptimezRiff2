@@ -700,3 +700,68 @@ class OptimizeButton(c: Context, private val accent: Int) : View(c) {
         cv.drawText(text, sx + isz + 10 * d, h / 2f - (fm.ascent + fm.descent) / 2f, tx)
     }
 }
+
+
+// ---------------------------------------------------------------- Cincin skor performa (v7.3)
+// Skor 0..100 dihitung dari RAM bebas, suhu baterai, dan ruang penyimpanan (nilai nyata).
+// Animasi digerakkan waktu nyata, jadi tetap hidup walau Animation Scale OFF.
+class ScoreRing(c: Context, private val accent: Int) : View(c) {
+    var score = 0
+        set(v) { field = v.coerceIn(0, 100); invalidate() }
+
+    private val d = c.resources.displayMetrics.density
+    private val sp = c.resources.displayMetrics.scaledDensity
+    private var shown = 0f
+    private var lastT = 0L
+    private val rf = RectF()
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = C_LINE }
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val num = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER; color = Color.WHITE }
+    private val cap = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE; textAlign = Paint.Align.CENTER; color = C_DIM; letterSpacing = 0.15f }
+
+    private fun colorFor(s: Float): Int =
+        if (s >= 50f) mix(C_AMBER, C_GREEN, (s - 50f) / 30f) else mix(accent, C_AMBER, s / 50f)
+
+    override fun onDraw(cv: Canvas) {
+        val now = SystemClock.uptimeMillis()
+        val dt = if (lastT == 0L) 16L else (now - lastT).coerceIn(0L, 64L)
+        lastT = now
+        shown += (score - shown) * (1f - exp(-dt.toFloat() / 380f))
+        if (abs(score - shown) < 0.15f) shown = score.toFloat()
+
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val sw = 9f * d
+        val cx = w / 2f
+        val cy = h / 2f
+        val r = min(w, h) / 2f - sw * 1.2f
+        rf.set(cx - r, cy - r, cx + r, cy + r)
+        track.strokeWidth = sw
+        arc.strokeWidth = sw
+        glow.strokeWidth = sw * 2.2f
+        cv.drawArc(rf, 0f, 360f, false, track)
+
+        val col = colorFor(shown)
+        val sweep = 360f * shown / 100f
+        if (sweep > 0.5f) {
+            glow.color = Color.argb(46, Color.red(col), Color.green(col), Color.blue(col))
+            arc.color = col
+            cv.drawArc(rf, -90f, sweep, false, glow)
+            cv.drawArc(rf, -90f, sweep, false, arc)
+        }
+        // titik cahaya yang mengorbit
+        val ang = Math.toRadians(((now % 4200L) / 4200.0) * 360.0 - 90.0)
+        dot.alpha = 150
+        cv.drawCircle(cx + (r * Math.cos(ang)).toFloat(), cy + (r * Math.sin(ang)).toFloat(), 2.2f * d, dot)
+
+        num.textSize = 30f * sp
+        val fm = num.fontMetrics
+        cv.drawText(Math.round(shown).toString(), cx, cy - (fm.ascent + fm.descent) / 2f - 2f * d, num)
+        cap.textSize = 8f * sp
+        cv.drawText("SKOR", cx, cy + 22f * d, cap)
+
+        postInvalidateDelayed(33)
+    }
+}

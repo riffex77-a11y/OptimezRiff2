@@ -133,6 +133,16 @@ class MainActivity : Activity() {
     private lateinit var carEmpty: TextView
     private lateinit var carBody: View
     private lateinit var optBtn: OptimizeButton
+    private lateinit var scoreRing: ScoreRing
+    private lateinit var weekBars: WeekBars
+    private lateinit var playTotal: TextView
+    private lateinit var playWeek: TextView
+    private lateinit var playTop: TextView
+    private lateinit var scoreTitle: TextView
+    private lateinit var scoreSub: TextView
+    private lateinit var scoreFactors: TextView
+    private var scoreBase = -1
+    private var scoreNow = -1
     private lateinit var optStatus: TextView
     private val optRows = ArrayList<FeatureRow>()
     private lateinit var tFps: InfoTile
@@ -435,6 +445,7 @@ class MainActivity : Activity() {
                     p.alpha = 0f
                     p.translationY = dp(8).toFloat()
                     p.animate().alpha(1f).translationY(0f).setDuration(190).start()
+                    if (i == 1) ((p as? ViewGroup)?.getChildAt(0) as? ViewGroup)?.let { Fx.cascade(it) }
                 }
             } else p.visibility = View.GONE
         }
@@ -557,9 +568,12 @@ class MainActivity : Activity() {
         val body = vbox(16, 8, 16, 24)
         body.addView(buildGsHeader(), lp(-1, -2))
         body.addView(buildHero(), lp(-1, -2))
+        body.addView(buildScoreCard(), lp(-1, -2).apply { topMargin = dp(14) })
         body.addView(buildOptimizeCard(), lp(-1, -2).apply { topMargin = dp(14) })
         body.addView(sectionHead("STATUS PERANGKAT"))
         body.addView(buildInfoGrid(), lp(-1, -2))
+        body.addView(sectionHead("AKTIVITAS BERMAIN"))
+        body.addView(buildPlayCard(), lp(-1, -2))
         body.addView(sectionHead("STATUS GAME SPACE"))
 
         gsSw = styledSwitch()   // tidak ditampilkan lagi; dipertahankan untuk logika lama
@@ -959,7 +973,8 @@ class MainActivity : Activity() {
             Triple(Ico.LOG, "Log Buffer 64 KB", "Kecilkan buffer log sistem"),
             Triple(Ico.ANIM, "Animation Scale OFF", "Matikan animasi sistem (0x)"),
             Triple(Ico.LAYERS, "Optimasi Background", "Hentikan proses latar berlebih"),
-            Triple(Ico.BOLT, "Game Mode Performance", "Prioritaskan performa game terpilih")
+            Triple(Ico.BOLT, "Game Mode Performance", "Prioritaskan performa game terpilih"),
+            Triple(Ico.PULSE, "Refresh Rate & Sentuhan", "Terapkan profil layar dan sentuhan")
         ).forEach { t ->
             c.addView(divider(), lp(-1, dp(1)))
             val r = FeatureRow(this, t.first, t.second, t.third, RED)
@@ -986,6 +1001,7 @@ class MainActivity : Activity() {
         optStatus.text = "Memulai pemindaian..."
         val keep = curPkg
         val mode = Store.int(this, "mode", 1)
+        scoreBase = scoreNow
         thread {
             val s: Optimizer.Summary? = try {
                 Optimizer.run(
@@ -1026,7 +1042,7 @@ class MainActivity : Activity() {
         if (s.junkFreed > 0L) parts.add("Sampah " + Fmt.bytes(s.junkFreed))
         parts.add(if (d > 0) "RAM +$d MB" else "RAM sudah optimal")
         if (s.killed > 0) parts.add("${s.killed} app dihentikan")
-        parts.add("${s.ok}/5 fitur penuh")
+        parts.add("${s.ok}/6 fitur penuh")
         val line = parts.joinToString("  ·  ")
         optStatus.text = line
         val stamp = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date())
@@ -1132,7 +1148,104 @@ class MainActivity : Activity() {
                 color = if (sf > 0.2f) GREEN else if (sf > 0.1f) AMBER else RED
             }
         }
+        updateScore(ff, if (raw > 0) raw / 10f else null, if (st == null) null else st.free.toFloat() / st.total)
+        refreshPlay()
         readFps()
+    }
+
+    // ----- Aktivitas bermain -----
+    private fun buildPlayCard(): View {
+        val c = card().apply { setPadding(dp(14), dp(14), dp(14), dp(12)) }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        l.addView(tv("HARI INI", 10f, DIM, mono = true, spacing = 0.15f))
+        playTotal = tv("0m", 24f, Color.WHITE, bold = true)
+        l.addView(playTotal)
+        head.addView(l, lp(0, -2, 1f))
+        playWeek = tv("", 10f, DIM, mono = true)
+        head.addView(playWeek)
+        c.addView(head, lp(-1, -2))
+        weekBars = WeekBars(this, RED)
+        c.addView(weekBars, lp(-1, -2).apply { topMargin = dp(8) })
+        playTop = tv("", 10f, DIM, mono = true).apply { setPadding(0, dp(6), 0, 0) }
+        c.addView(playTop)
+        return c
+    }
+
+    private fun refreshPlay() {
+        if (!::weekBars.isInitialized) return
+        val w = Play.week(this)
+        weekBars.set(w, Play.dayLabels())
+        playTotal.text = Play.dur(w[6])
+        playWeek.text = "7 HARI  " + Play.dur(w.sum())
+        val top = Play.todayTop(this)
+        playTop.text = if (top == null) "Belum ada sesi hari ini. Buka game dari carousel untuk mulai."
+        else "Terbanyak: " + (allApps.firstOrNull { it.pkg == top.first }?.name ?: top.first) + "  ·  " + Play.dur(top.second)
+    }
+
+    // ----- Skor performa -----
+    private fun buildScoreCard(): View {
+        val c = card().apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+        scoreRing = ScoreRing(this, RED)
+        c.addView(scoreRing, lp(dp(104), dp(104)))
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, 0, 0)
+        }
+        col.addView(tv("KESIAPAN BERMAIN", 10f, DIM, mono = true, spacing = 0.15f))
+        scoreTitle = tv("--", 20f, Color.WHITE, bold = true, spacing = 0.06f).apply { setPadding(0, dp(2), 0, 0) }
+        scoreSub = tv("Menghitung kondisi perangkat...", 11f, DIM).apply { setPadding(0, dp(4), 0, 0) }
+        scoreFactors = tv("", 10f, DIM, mono = true).apply { setPadding(0, dp(8), 0, 0) }
+        col.addView(scoreTitle)
+        col.addView(scoreSub)
+        col.addView(scoreFactors)
+        c.addView(col, lp(0, -2, 1f))
+        return c
+    }
+
+    // Skor nyata dari RAM bebas (45%), suhu baterai (35%), ruang penyimpanan (20%).
+    // Faktor yang tidak terbaca dibuang dan bobotnya dinormalkan ulang.
+    private fun updateScore(ramF: Float, temp: Float?, stoF: Float?) {
+        if (!::scoreRing.isInitialized) return
+        var sum = (ramF / 0.35f).coerceIn(0f, 1f) * 0.45f
+        var wt = 0.45f
+        if (temp != null) { sum += (1f - (temp - 30f) / 15f).coerceIn(0f, 1f) * 0.35f; wt += 0.35f }
+        if (stoF != null) { sum += (stoF / 0.25f).coerceIn(0f, 1f) * 0.20f; wt += 0.20f }
+        val sc = Math.round(100f * sum / wt)
+        scoreNow = sc
+        scoreRing.score = sc
+        val hot = temp != null && temp >= 43f
+        val label: String
+        val msg: String
+        val color: Int
+        when {
+            sc >= 85 -> { label = "PRIMA"; msg = "Siap main. Perangkat dalam kondisi terbaik."; color = GREEN }
+            sc >= 65 -> { label = "BAGUS"; msg = "Kondisi baik. OPTIMIZE NOW menambah ruang RAM."; color = GREEN }
+            sc >= 40 -> { label = "CUKUP"; msg = "Mulai terbebani. Jalankan OPTIMIZE NOW sebelum main."; color = AMBER }
+            else -> { label = "BERAT"; msg = "Perangkat berat. Optimalkan dulu sebelum main."; color = RED }
+        }
+        scoreTitle.text = label
+        scoreTitle.setTextColor(color)
+        val delta = if (scoreBase >= 0) sc - scoreBase else 0
+        val extra = when {
+            hot -> "\nSuhu tinggi: istirahatkan HP sebentar."
+            delta > 0 -> "\n▲ +$delta setelah optimasi"
+            delta < 0 -> "\n▼ $delta sejak optimasi"
+            else -> ""
+        }
+        scoreSub.text = msg + extra
+        val f = ArrayList<String>()
+        f.add(String.format(Locale.US, "RAM %d%%", Math.round(ramF * 100f)))
+        if (temp != null) f.add(String.format(Locale.US, "%.0f°C", temp))
+        if (stoF != null) f.add(String.format(Locale.US, "DISK %d%%", Math.round(stoF * 100f)))
+        scoreFactors.text = f.joinToString("  ·  ")
     }
 
     // ================= PAGE: RECORD =================

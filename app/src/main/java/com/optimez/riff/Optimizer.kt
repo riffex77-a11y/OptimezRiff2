@@ -115,6 +115,7 @@ object Optimizer {
     const val A = 2   // Animation Scale OFF
     const val B = 3   // Optimasi background
     const val G = 4   // Game Mode Performance (game terpilih)
+    const val P = 5   // Refresh rate & profil sentuhan
 
     enum class St { WAIT, RUN, OK, PART, SKIP, FAIL }
 
@@ -309,7 +310,27 @@ object Optimizer {
         } catch (e: Throwable) {
             mark(G, St.FAIL, "Gagal: " + (e.message ?: "error").take(40))
         }
-        onProgress(0.94f, "Game Mode selesai")
+        onProgress(0.90f, "Game Mode selesai")
+
+        // 7. Refresh rate & profil sentuhan sesuai pilihan di tab BOOST / Setelan
+        try {
+            onStep(P, St.RUN, "Menerapkan profil...")
+            onProgress(0.92f, "Refresh rate & sentuhan")
+            val hzv = Store.int(app, "hz", 0)
+            val tp = Store.int(app, "tp", 0).coerceIn(0, 2)
+            if (!sh && !Act.hasSecure(app)) {
+                mark(P, St.SKIP, "Butuh Shizuku")
+            } else {
+                val a = Act.touch(app, tp)
+                val b = if (hzv != 0 && sh) Act.hz(app, hzv) else true
+                val hzTxt = if (hzv != 0 && sh) Act.hzLabel(hzv) else "AUTO"
+                val d = "Refresh $hzTxt  ·  Sentuhan " + Act.touchNames[tp]
+                if (a && b) mark(P, St.OK, d) else mark(P, St.PART, "Sebagian gagal: $d")
+            }
+        } catch (e: Throwable) {
+            mark(P, St.FAIL, "Gagal: " + (e.message ?: "error").take(40))
+        }
+        onProgress(0.96f, "Profil selesai")
 
         val ramAfter = Act.freeMb(app)
         onProgress(1f, "Selesai")
