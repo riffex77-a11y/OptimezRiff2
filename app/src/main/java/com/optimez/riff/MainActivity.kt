@@ -75,16 +75,11 @@ class MainActivity : Activity() {
 
     // v9: profil performa 1 ketukan (mengatur mode pembersihan, refresh rate, dan sentuhan sekaligus)
     private class Opt(val icon: String, val name: String, val key: String, val def: Boolean)
-    private val profNames = listOf("HEMAT", "SEIMBANG", "PERFORMA", "TURBO")
-    private val profMode = intArrayOf(0, 1, 1, 2)
-    private val profHz = intArrayOf(60, 0, 90, 120)
-    private val profTp = intArrayOf(0, 1, 2, 2)
-    private val profDesc = listOf(
-        "Hemat baterai dan suhu. 60 Hz, sentuhan normal, pembersihan ringan.",
-        "Untuk harian. Refresh rate otomatis, sentuhan seimbang.",
-        "Untuk game berat. 90 Hz, sentuhan agresif, pembersihan seimbang.",
-        "Performa maksimal. 120 Hz, sentuhan agresif, pembersihan agresif. HP lebih cepat panas."
-    )
+    private val profNames = Prof.names
+    private val profMode = Prof.mode
+    private val profHz = Prof.hz
+    private val profTp = Prof.tp
+    private val profDesc = Prof.desc
     private lateinit var permOverlay: TextView
     private lateinit var permUsage: TextView
     private lateinit var permShizuku: TextView
@@ -558,12 +553,14 @@ class MainActivity : Activity() {
             Opt("↯", "AUTO-BOOST", "g_auto", true), Opt("▤", "BLOK POPUP", "g_heads", true),
             Opt("⊖", "JANGAN GANGGU", "g_dnd", false), Opt("☎", "BLOK PANGGILAN", "g_calls", false),
             Opt("◉", "LAYAR NYALA", "g_awake", false), Opt("▥", "HUD", "g_hud", false),
-            Opt("✛", "CROSSHAIR", "cross", false), Opt("▶", "OPTIMASI SAAT PLAY", "pre_opt", false)
+            Opt("✛", "CROSSHAIR", "cross", false), Opt("▶", "OPTIMASI SAAT PLAY", "pre_opt", false),
+            Opt("♨", "PELINDUNG SUHU", "g_guard", true)
         )
         opts.chunked(2).forEachIndexed { idx, pair ->
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             r.addView(toggleTile(pair[0]), lp(0, -2, 1f).apply { rightMargin = dp(5) })
-            r.addView(toggleTile(pair[1]), lp(0, -2, 1f).apply { leftMargin = dp(5) })
+            if (pair.size > 1) r.addView(toggleTile(pair[1]), lp(0, -2, 1f).apply { leftMargin = dp(5) })
+            else r.addView(View(this), lp(0, -2, 1f).apply { leftMargin = dp(5) })
             oc.addView(r, lp(-1, -2).apply { if (idx > 0) topMargin = dp(10) })
         }
         body.addView(collapsible("OPSI SAAT BERMAIN", "sec_opts", true, oc), lp(-1, -2))
@@ -985,7 +982,9 @@ class MainActivity : Activity() {
         curPkg = item.pkg
         curName = item.name
         carName.text = item.name
-        carSub.text = item.pkg
+        val last = Sess.list(this).firstOrNull { it.pkg == item.pkg }
+        carSub.text = if (last == null) item.pkg
+        else String.format(Locale.US, "terakhir %d mnt  ·  puncak %.0f°C", last.secs / 60, last.maxT)
         carCount.text = String.format(Locale.US, "%02d / %02d", i + 1, carTotal)
         carDots.count = carTotal
         if (::gpDescTv.isInitialized) paintGameProf()

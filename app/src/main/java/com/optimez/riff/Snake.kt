@@ -13,7 +13,7 @@ import android.view.View
 import kotlin.math.cos
 import kotlin.math.sin
 
-// Ouroboros: ular bersisik melingkar dengan lidah bercabang yang menjulur, meniru animasi referensi.
+// Ouroboros: ular melingkar tertutup; kepala membuka rahang dan menggigit ekornya sendiri, sisik terus mengalir memutar.
 // Badan ular = indikator progres (bagian menyala dari kepala sesuai progres / skor nyata).
 // Digerakkan waktu nyata (Choreographer), jadi tetap jalan walau Animation Scale sistem OFF.
 // API sama dengan DragonOrb lama: state IDLE / RUN / DONE, target, score, scoreColor.
@@ -26,8 +26,8 @@ class SnakeOrb(c: Context, private val accent: Int) : View(c) {
         private const val TWO_PI = 6.2831855f
         private const val COLS = 120          // jumlah kolom sisik
         private const val SEGS = 96           // jumlah ruas badan
-        private const val NECK = 0.17f        // jarak leher dari kepala (radian)
-        private const val GAP = 0.62f         // celah antara ujung ekor dan mulut (radian)
+        private const val NECK = 0.2f         // jarak leher dari kepala (radian)
+        private const val TAIL_END = 0.2f     // ujung ekor berhenti di dalam mulut (radian di depan kepala)
     }
 
     private val d = c.resources.displayMetrics.density
@@ -108,11 +108,11 @@ class SnakeOrb(c: Context, private val accent: Int) : View(c) {
     // Titik badan di posisi u (0 = leher, 1 = ujung ekor) -> tmp = x, y, setengah lebar, sudut.
     private fun pt(u: Float) {
         val th = fHead - NECK - u * fSweep
-        val r = 80f * fK + sin(u * 22f + fT * 2.4f) * fAmp
-        val q = ((u - 0.72f) / 0.28f).coerceIn(0f, 1f)
+        val r = 78f * fK + sin(u * 22f + fT * 2.4f) * fAmp
+        val q = ((u - 0.89f) / 0.11f).coerceIn(0f, 1f)
         tmp[0] = cx + r * cos(th)
         tmp[1] = cy + r * sin(th)
-        tmp[2] = fBw * (1f - 0.88f * q * q)
+        tmp[2] = fBw * (1f - 0.82f * Math.pow(q.toDouble(), 1.6).toFloat())
         tmp[3] = th
     }
 
@@ -163,9 +163,9 @@ class SnakeOrb(c: Context, private val accent: Int) : View(c) {
         fT = t
         fK = k
         fAmp = (0.7f + (if (run) 0.9f else 0f)) * k
-        fBw = 7.6f * k * (1f + 0.025f * sin(t * 1.7f))
+        fBw = 10f * k * (1f + 0.025f * sin(t * 1.7f))
         fHead = -0.62f + 0.03f * sin(t * 0.8f)
-        fSweep = TWO_PI - NECK - GAP
+        fSweep = TWO_PI - NECK - TAIL_END
 
         val litC = if (good) OK else if (state == IDLE && score >= 0) scoreColor else accent
         val glow = if (state == IDLE) 0.45f else 0.6f + 0.4f * shown
@@ -202,9 +202,9 @@ class SnakeOrb(c: Context, private val accent: Int) : View(c) {
         var nl = 0
         var nd = 0
         val frac = crawl % 1f
-        val step = fSweep * 80f * k / COLS
+        val step = fSweep * 78f * k / COLS
         for (j in 0 until COLS) {
-            val u = (j + frac) / COLS
+            val u = (j + 1f - frac) / COLS   // sisik mengalir ke arah kepala
             pt(u)
             val w = tmp[2]
             if (w < 1.4f * k) continue
@@ -241,70 +241,81 @@ class SnakeOrb(c: Context, private val accent: Int) : View(c) {
             haloP.style = Paint.Style.STROKE
         }
 
-        // kepala, searah garis singgung (moncong menghadap ujung ekor)
+        // kepala menggigit ekor: rahang terbuka, ekor yang menyempit masuk di antara rahang
         val ext = tongue(t)
-        val open = 0.8f * k + 1.4f * k * ext
-        val hx = cx + 80f * k * cos(fHead)
-        val hy = cy + 80f * k * sin(fHead)
+        val m = (0.5f + 1.0f * ext) * k
+        val hx = cx + 78f * k * cos(fHead)
+        val hy = cy + 78f * k * sin(fHead)
         cv.save()
         cv.translate(hx, hy)
-        cv.rotate((fHead + 1.5707964f) * 180f / Math.PI.toFloat())
+        cv.rotate((fHead + 1.5707964f + 0.1f) * 180f / Math.PI.toFloat())
         headPath.reset()
-        headPath.moveTo(-15f * k, -7f * k)
-        headPath.quadTo(-8f * k, -11.5f * k, 4f * k, -8f * k)
-        headPath.quadTo(15f * k, -5.5f * k, 23f * k, -1.2f * k)
-        headPath.lineTo(23f * k, 1f * k + open * 0.5f)
-        headPath.quadTo(14f * k, 5f * k + open, 3f * k, 8.5f * k)
-        headPath.quadTo(-8f * k, 11.5f * k, -15f * k, 7f * k)
+        headPath.moveTo(-20f * k, -11f * k)
+        headPath.quadTo(-10f * k, -15.5f * k, 2f * k, -13.5f * k)
+        headPath.quadTo(18f * k, -12.5f * k, 30f * k, -7f * k)
+        headPath.lineTo(31.5f * k, -4.4f * k - m)
+        headPath.lineTo(14f * k, -2.6f * k - m * 0.6f)
+        headPath.lineTo(5f * k, 0f)
+        headPath.lineTo(14f * k, 2.8f * k + m * 0.6f)
+        headPath.lineTo(30f * k, 4.6f * k + m)
+        headPath.lineTo(31f * k, 6.8f * k + m)
+        headPath.quadTo(14f * k, 12f * k, -2f * k, 12.5f * k)
+        headPath.quadTo(-12f * k, 12.5f * k, -20f * k, 10f * k)
         headPath.close()
         fillP.color = fillLit
         cv.drawPath(headPath, fillP)
         lineP.color = edgeLit
         lineP.strokeWidth = 1.4f * d
         cv.drawPath(headPath, lineP)
-        // lunas punggung kepala
+        // sisik kepala dan lunas di atas moncong
         lineP.strokeWidth = 0.9f * d
-        lineP.alpha = 140
-        cv.drawLine(-12f * k, -1f * k, 19f * k, -1.2f * k, lineP)
+        lineP.alpha = 150
+        for (i in 0..5) {
+            val x = (-15f + i * 5.5f) * k
+            cv.drawLine(x, -11f * k, x + 3f * k, -5f * k, lineP)
+            cv.drawLine(x, 10f * k, x + 3f * k, 5f * k, lineP)
+        }
+        cv.drawLine(4f * k, -9f * k, 26f * k, -6.5f * k, lineP)
         lineP.alpha = 255
-        // mulut dan taring
-        mouthPath.reset()
-        mouthPath.moveTo(22.5f * k, 0.2f * k)
-        mouthPath.quadTo(12f * k, 2.2f * k + open, 2f * k, 4.2f * k)
-        lineP.color = Color.WHITE
-        lineP.strokeWidth = 1.1f * d
-        cv.drawPath(mouthPath, lineP)
+        // taring atas dan bawah
         fangPath.reset()
-        fangPath.moveTo(19f * k, -0.2f * k)
-        fangPath.lineTo(17.2f * k, 0.2f * k)
-        fangPath.lineTo(18.4f * k, 3.6f * k + open * 0.6f)
+        fangPath.moveTo(25f * k, -3.4f * k - m * 0.8f)
+        fangPath.lineTo(21.5f * k, -3f * k - m * 0.7f)
+        fangPath.lineTo(23.6f * k, 2.2f * k - m * 0.2f)
         fangPath.close()
         fillP.color = Color.WHITE
+        cv.drawPath(fangPath, fillP)
+        fangPath.reset()
+        fangPath.moveTo(25f * k, 4f * k + m * 0.8f)
+        fangPath.lineTo(22f * k, 3.6f * k + m * 0.7f)
+        fangPath.lineTo(23.4f * k, 0.2f * k + m * 0.3f)
+        fangPath.close()
         cv.drawPath(fangPath, fillP)
         // mata menyala dengan pupil celah
         fillP.color = litC
         fillP.alpha = 80
-        cv.drawCircle(7f * k, -4f * k, 3.6f * k, fillP)
+        cv.drawCircle(8f * k, -8f * k, 3.8f * k, fillP)
         fillP.alpha = 255
         fillP.color = mx(Color.WHITE, litC, 0.35f)
-        cv.drawCircle(7f * k, -4f * k, 1.9f * k, fillP)
+        cv.drawCircle(8f * k, -8f * k, 2f * k, fillP)
         lineP.color = Color.parseColor("#0B0C0E")
         lineP.strokeWidth = 0.9f * d
-        cv.drawLine(7f * k, -5.6f * k, 7f * k, -2.4f * k, lineP)
+        cv.drawLine(8f * k, -9.7f * k, 8f * k, -6.3f * k, lineP)
         fillP.color = Color.WHITE
-        cv.drawCircle(19.5f * k, -1.9f * k, 0.6f * k, fillP)
-        // lidah bercabang
+        cv.drawCircle(27f * k, -6.2f * k, 0.7f * k, fillP)
+        // lidah bercabang menjulur ke dalam cincin
         if (ext > 0.02f) {
-            val by = 0.5f * k + open * 0.25f
-            val len = 20f * k * ext
-            val wag = sin(t * 40f) * 1f * k * ext
-            val sx = 23f * k + len * 0.62f
-            val sy = by + wag * 0.5f
+            val len = 22f * k * ext
+            val a0 = 0.95f + sin(t * 40f) * 0.04f
+            val bx = 29f * k
+            val by = 3f * k
+            val sx = bx + cos(a0) * len * 0.62f
+            val sy = by + sin(a0) * len * 0.62f
             lineP.color = Color.WHITE
             lineP.strokeWidth = 1.3f * d
-            cv.drawLine(23f * k, by, sx, sy, lineP)
-            cv.drawLine(sx, sy, 23f * k + len, sy - 3.2f * k * ext + wag, lineP)
-            cv.drawLine(sx, sy, 23f * k + len, sy + 3.2f * k * ext + wag, lineP)
+            cv.drawLine(bx, by, sx, sy, lineP)
+            cv.drawLine(sx, sy, sx + cos(a0 - 0.45f) * len * 0.38f, sy + sin(a0 - 0.45f) * len * 0.38f, lineP)
+            cv.drawLine(sx, sy, sx + cos(a0 + 0.45f) * len * 0.38f, sy + sin(a0 + 0.45f) * len * 0.38f, lineP)
         }
         cv.restore()
 

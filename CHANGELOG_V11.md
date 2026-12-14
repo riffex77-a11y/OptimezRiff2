@@ -1,9 +1,16 @@
 # OptimezRiff Game Space — v11.0 "OUROBOROS"
 
 ## Animasi
-- **Naga diganti ular Ouroboros** (`Snake.kt`, menggantikan `Dragon.kt`), meniru video referensi: ular melingkar dengan sisik kisi putih di latar gelap, kepala dengan taring dan mata menyala, lidah bercabang yang menjulur berkala.
+- **Naga diganti ular Ouroboros** (`Snake.kt`, menggantikan `Dragon.kt`), meniru video referensi: cincin tertutup, **kepala membuka rahang dan menggigit ekornya sendiri** (ekor menyempit masuk ke mulut), sisik kisi putih terus mengalir memutar ke arah kepala, taring, mata menyala, lidah bercabang menjulur ke dalam cincin.
 - Badan ular = indikator progres. Bagian dari kepala yang menyala mengikuti progres OPTIMIZE NOW atau skor kesiapan; ada titik cahaya di ujung progres. Sisik merayap pelan sepanjang badan, makin cepat saat optimasi berjalan.
 - Dipakai di layar GAME (kartu KESIAPAN BERMAIN) dan splash. Lencana "NAGA" di tab PROFIL jadi "ULAR".
+
+## Game Space (overlay saat main)
+- **Tiga sistem profil digabung jadi satu.** Dulu ada profil global, profil per game, dan "PERFORMANCE MODE" di panel (STANDAR / DINAMIS / X-MODE) yang mengubah pengaturan global dan tidak dikembalikan saat keluar game. Kini panel memakai profil yang sama dengan aplikasi (HEMAT / SEIMBANG / PERFORMA / TURBO): disimpan sebagai profil game itu dan otomatis dikembalikan saat keluar. Deskripsi profil dipusatkan di `Prof`.
+- **AUTO-BOOST** memakai mode pembersihan dari profil game itu, bukan nilai global.
+- **PELINDUNG SUHU** (baru, saklar di panel dan di tab GAME, default ON): bila suhu baterai >= 44°C dan profil PERFORMA/TURBO, profil diturunkan sementara ke SEIMBANG dan muncul banner. Tidak mengubah pilihan tersimpan; jeda 3 menit antar pemicu.
+- **Suhu puncak sesi sekarang akurat.** Sebelumnya hanya dibaca saat sesi berakhir (dan HUD/panel harus terbuka); kini dicatat tiap 2 detik selama game aktif.
+- Toast keluar game menampilkan suhu puncak. Kartu game di tab GAME menampilkan sesi terakhir (durasi dan suhu puncak).
 
 ## Tambah game lewat sistem HP
 - Daftar panjang "PILIH GAME" beserta kolom cari dihapus. Gantinya **GAME SAYA**:

@@ -20,6 +20,12 @@ object Prof {
     val mode = intArrayOf(0, 1, 1, 2)
     val hz = intArrayOf(60, 0, 90, 120)
     val tp = intArrayOf(0, 1, 2, 2)
+    val desc = listOf(
+        "Hemat baterai dan suhu. 60 Hz, sentuhan normal, pembersihan ringan.",
+        "Untuk harian. Refresh rate otomatis, sentuhan seimbang.",
+        "Untuk game berat. 90 Hz, sentuhan agresif, pembersihan seimbang.",
+        "Performa maksimal. 120 Hz, sentuhan agresif, pembersihan agresif. HP lebih cepat panas."
+    )
 
     private val ex = Executors.newSingleThreadExecutor()
     private var prevHz = 0

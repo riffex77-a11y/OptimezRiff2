@@ -136,9 +136,11 @@ class GameSpaceService : Service() {
     private var appliedDnd = false
     private var appliedHeads = false
     private var lastBr = 0L
+    private var guardAt = 0L
 
     private val tick = object : Runnable {
         override fun run() {
+            guard()
             updateStats()
             ui.postDelayed(this, 2000)
         }
@@ -508,7 +510,7 @@ class GameSpaceService : Service() {
         ui.removeCallbacks(tick)
         notif(idleText())
         lastFps = "--"
-        if (!silent) toast("Game Space ditutup. Sesi $mins menit")
+        if (!silent) toast(String.format(Locale.US, "Game Space ditutup. Sesi %d menit  •  suhu puncak %.0f°C", mins, sessMaxT))
         // Jaring pengaman: bila ada overlay yang tertinggal karena balapan, bersihkan lagi sesaat kemudian.
         ui.postDelayed({ if (alive && curGame == null) purgeOverlays() }, 600)
     }
@@ -624,7 +626,9 @@ class GameSpaceService : Service() {
         lastBoostAt = now
         if (!Sh.ready()) return
         thread {
-            val r = Act.clean(this, Store.int(this, "mode", 1), setOf(pkg))
+            val gp = Prof.forGame(this, pkg)
+            val mode = if (gp in 0..3) Prof.mode[gp] else Store.int(this, "mode", 1)
+            val r = Act.clean(this, mode, setOf(pkg))
             Act.gameMode(pkg)
             Store.log(this, "AUTO-BOOST $curName")
             if (r != null) toast("Game Space: RAM ${r.first} → ${r.second} MB")
@@ -1069,24 +1073,38 @@ class GameSpaceService : Service() {
         return if (r > 61) r else 0
     }
 
-    private val perfNames = listOf("STANDAR", "DINAMIS", "X-MODE")
-    private val perfDesc = listOf(
-        "Bawaan sistem. Hemat baterai, tanpa pembersihan RAM.",
-        "Boost ringan, sentuhan seimbang, refresh rate otomatis.",
-        "Boost penuh, sentuhan agresif, refresh rate tertinggi, Game Mode performa."
-    )
-
-    private fun applyPerf(pkg: String, idx: Int) {
-        info("Menerapkan ${perfNames[idx]}...")
+    // Profil game: satu sistem untuk aplikasi dan panel (HEMAT / SEIMBANG / PERFORMA / TURBO).
+    // Dipasang sekarang, disimpan sebagai profil game ini, dan dikembalikan otomatis saat keluar game.
+    private fun applyGameProf(pkg: String, idx: Int) {
+        info("Menerapkan profil ${Prof.names[idx]}...")
         thread {
-            Store.setInt(this, "xmode", idx)
-            Store.setInt(this, "mode", idx)
-            Act.touch(this, idx)
-            Act.hz(this, if (idx == 2) maxHz() else 0)
-            if (idx >= 1) Act.clean(this, idx, setOf(pkg))
-            val gm = if (idx == 2) Act.gameMode(pkg) else Sh.ok("cmd game set --mode standard $pkg")
-            Store.log(this, "PERF ${perfNames[idx]} $curName")
-            info("MODE ${perfNames[idx]} aktif" + if (idx == 2 && !gm) " (Game Mode tidak didukung HP ini)" else "")
+            Prof.setForGame(this, pkg, idx)
+            Prof.begin(this, idx)
+            if (idx == 3 && maxHz() > 0) Act.hz(this, maxHz())
+            if (idx >= 1) Act.clean(this, Prof.mode[idx], setOf(pkg))
+            val gm = if (idx == 3) Act.gameMode(pkg) else Sh.ok("cmd game set --mode standard $pkg")
+            Store.log(this, "PROFIL ${Prof.names[idx]} $curName")
+            info("PROFIL ${Prof.names[idx]} aktif" + if (idx == 3 && !gm) " (Game Mode tidak didukung HP ini)" else "")
+        }
+    }
+
+    // Pelindung suhu + pencatat suhu puncak sesi. Jalan tiap 2 dtk selama game aktif, tanpa perlu panel dibuka.
+    private fun guard() {
+        val g = curGame ?: return
+        val t = batNow().second
+        if (t > sessMaxT) sessMaxT = t
+        if (!Store.bool(this, "g_guard", true) || t < 44f) return
+        val now = System.currentTimeMillis()
+        if (now - guardAt < 180_000L) return
+        guardAt = now
+        val gp = Prof.forGame(this, g)
+        val cur = (if (gp >= 0) gp else Store.int(this, "prof", 1)).coerceIn(0, 3)
+        if (cur >= 2 && Sh.ready()) {
+            Prof.begin(this, 1)
+            Store.log(this, "PELINDUNG SUHU " + String.format(Locale.US, "%.0f", t) + "C -> SEIMBANG")
+            showBanner(String.format(Locale.US, "HP PANAS %.0f°C", t), "Profil diturunkan sementara ke SEIMBANG")
+        } else {
+            showBanner(String.format(Locale.US, "HP PANAS %.0f°C", t), "Istirahatkan HP sebentar")
         }
     }
 
@@ -1193,13 +1211,14 @@ class GameSpaceService : Service() {
         cpuTv = cpu
         body.addView(cpu)
 
-        // ---- Performance Mode ----
-        body.addView(section("PERFORMANCE MODE"))
+        // ---- Profil game (satu sistem dengan aplikasi) ----
+        body.addView(section("PROFIL GAME"))
         val perfRow = LinearLayout(this)
         perfRow.orientation = LinearLayout.HORIZONTAL
         val perfBtns = ArrayList<TextView>()
-        val curMode = Store.int(this, "xmode", 1).coerceIn(0, 2)
-        val perfDescTv = tv(perfDesc[curMode], 10f, DIM, mono = true)
+        val gpCur = Prof.forGame(this, pkg)
+        val curMode = (if (gpCur >= 0) gpCur else Store.int(this, "prof", 1)).coerceIn(0, 3)
+        val perfDescTv = tv(Prof.desc[curMode], 10f, DIM, mono = true)
         perfDescTv.setPadding(dp(4), dp(6), dp(4), 0)
         fun paintPerf(sel: Int) {
             perfBtns.forEachIndexed { i, b ->
@@ -1207,17 +1226,16 @@ class GameSpaceService : Service() {
                 b.setTextColor(if (on) Color.WHITE else DIM)
                 b.background = if (on) ch(Color.parseColor("#5C1414"), RED) else ch(TILE, LINE)
             }
-            perfDescTv.text = perfDesc[sel]
+            perfDescTv.text = Prof.desc[sel]
         }
-        perfNames.forEachIndexed { i, n ->
-            val b = tv(n, 11f, DIM, bold = true, mono = true)
+        Prof.names.forEachIndexed { i, n ->
+            val b = tv(n, 10f, DIM, bold = true, mono = true)
             b.gravity = Gravity.CENTER
-            b.letterSpacing = 0.08f
             b.setPadding(0, dp(12), 0, dp(12))
             b.setOnClickListener {
                 if (needSh()) return@setOnClickListener
                 paintPerf(i)
-                applyPerf(pkg, i)
+                applyGameProf(pkg, i)
             }
             perfBtns.add(b)
             perfRow.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
@@ -1245,6 +1263,7 @@ class GameSpaceService : Service() {
         val awakeT = toggleTile("☀", "LAYAR NYALA", "g_awake", false) { applyEnv() }
         val crossT = toggleTile("✛", "CROSSHAIR", "cross", false) { applyCross(it) }
         val hudT = toggleTile("▤", "HUD", "g_hud", false) { applyHud(it) }
+        val guardT = toggleTile("♨", "PELINDUNG SUHU", "g_guard", true) { }
         val filNames = listOf("OFF", "HANGAT", "DINGIN")
         val filT = Tile("◐", "FILTER") { t ->
             val nx = (Store.int(this, "g_filter", 0) + 1) % 3
@@ -1257,7 +1276,7 @@ class GameSpaceService : Service() {
 
         val cols = if (land) 3 else 4
         body.addView(section("TOGGLE CEPAT"))
-        body.addView(grid(listOf(dndT, popT, callT, gestT, awakeT, crossT, filT, hudT), cols))
+        body.addView(grid(listOf(dndT, popT, callT, gestT, awakeT, crossT, filT, hudT, guardT), cols))
 
         // ---- Alat ----
         val boostT = Tile("↯", "BOOST RAM") boost@{ t ->
