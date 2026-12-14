@@ -169,7 +169,7 @@ object Rank {
             Badge("3J", "MARATON", "Main 3 jam dalam satu hari", bestDay(c) >= 10800L),
             Badge("5G", "PENJELAJAH", "Mainkan 5 game berbeda", games(c).size >= 5),
             Badge("AC", "ADEM", "Sesi 20 menit dengan suhu di bawah 38°C", cool),
-            Badge("L5", "NAGA", "Capai level 5", lv >= 5)
+            Badge("L5", "SERPENT", "Capai level 5", lv >= 5)
         )
     }
 }

@@ -2,6 +2,7 @@ package com.optimez.riff
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -17,9 +18,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.text.Editable
 import android.text.TextUtils
-import android.text.TextWatcher
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -42,6 +41,7 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
+    companion object { private const val REQ_PICK_GAME = 7101 }
 
     private var BG = Color.parseColor("#111214")
     private var CARD = Color.parseColor("#191B1F")
@@ -138,7 +138,7 @@ class MainActivity : Activity() {
     private lateinit var carEmpty: TextView
     private lateinit var carBody: View
     private lateinit var optBtn: OptimizeButton
-    private lateinit var dragon: DragonOrb
+    private lateinit var snakeOrb: SnakeOrb
     private lateinit var scoreTitle: TextView
     private lateinit var scoreSub: TextView
     private lateinit var scoreFactors: TextView
@@ -158,7 +158,7 @@ class MainActivity : Activity() {
     private var fpsBusy = false
     private var curTab = 0
 
-    // v10 NOVA: monitor live, profil, profil per game, AMOLED, splash
+    // v11 SERPENT: monitor live, profil, pemilih game sistem, animasi ular
     private var amoled = false
     private lateinit var monitor: MonitorPage
     private lateinit var player: PlayerPage
@@ -176,7 +176,6 @@ class MainActivity : Activity() {
     private val tabBars = ArrayList<View>()
 
     private val selGames = HashSet<String>()
-    private val rowViews = ArrayList<Pair<AppItem, View>>()
 
     private var compiling = false
     private var pendingAct: (() -> Unit)? = null
@@ -206,7 +205,7 @@ class MainActivity : Activity() {
     private val optReset = Runnable {
         if (!optimizing && ::optBtn.isInitialized) {
             optBtn.state = OptimizeButton.IDLE
-            if (::dragon.isInitialized) { dragon.state = DragonOrb.IDLE; dragon.target = 0f }
+            if (::snakeOrb.isInitialized) { snakeOrb.state = SnakeOrb.IDLE; snakeOrb.target = 0f }
             optBtn.text = "OPTIMIZE NOW"
             optBtn.target = 0f
             optStatus.text = optIdleText()
@@ -577,29 +576,19 @@ class MainActivity : Activity() {
         body.addView(collapsible("OPSI SAAT BERMAIN", "sec_opts", true, oc), lp(-1, -2))
         body.addView(collapsible("LANJUTAN", "sec_adv", false, buildAdvCard()), lp(-1, -2))
 
-        // ----- Pilih game -----
+        // ----- Tambah game melalui pemilih aplikasi bawaan Android -----
         val gameBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        countTv = tv("", 11f, DIM, mono = true).apply { setPadding(dp(4), 0, 0, dp(8)) }
+        gameBox.addView(tv(
+            "Pilih game langsung dari pemilih aplikasi HP. Daftar di bawah hanya menampilkan game yang sudah kamu tambahkan.",
+            11f, DIM
+        ).apply { setPadding(dp(4), 0, dp(4), dp(10)) })
+        gameBox.addView(btn("＋  TAMBAH GAME DARI HP", true) { pickGameFromSystem() }, lp(-1, dp(46)))
+        countTv = tv("", 11f, DIM, mono = true).apply { setPadding(dp(4), dp(12), 0, dp(8)) }
         gameBox.addView(countTv)
-        val search = EditText(this).apply {
-            hint = "cari aplikasi..."
-            setHintTextColor(DIM)
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            setSingleLine(true)
-            background = rr(CARD, LINE, 14)
-            setPadding(dp(14), dp(11), dp(14), dp(11))
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: Editable?) { filterGames(s?.toString() ?: "") }
-            })
-        }
-        gameBox.addView(search, lp(-1, -2).apply { bottomMargin = dp(10) })
         listHolder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        listHolder.addView(tv("Memuat daftar aplikasi...", 12f, DIM).apply { setPadding(dp(4), dp(8), 0, 0) })
+        listHolder.addView(tv("Memuat game...", 12f, DIM).apply { setPadding(dp(4), dp(8), 0, 0) })
         gameBox.addView(listHolder, lp(-1, -2))
-        body.addView(collapsible("PILIH GAME", "sec_games", true, gameBox), lp(-1, -2))
+        body.addView(collapsible("GAME PILIHANMU", "sec_games", true, gameBox), lp(-1, -2))
 
         val hp = card()
         histTv = tv("", 11f, SOFT, mono = true).apply { setPadding(dp(14), dp(12), dp(14), dp(12)) }
@@ -706,41 +695,89 @@ class MainActivity : Activity() {
     }
 
     private fun updateCount() {
-        countTv.text = "${selGames.size} game dipilih. Ketuk saklar untuk menambah / menghapus."
+        countTv.text = "${selGames.size} game dipilih. Gunakan saklar untuk menghapus game."
     }
 
     private fun fillGames(apps: List<AppItem>, icons: List<Drawable?>) {
         allApps = apps
         iconMap.clear()
-        apps.forEachIndexed { i, a -> iconMap[a.pkg] = icons[i] }
+        apps.forEachIndexed { i, a -> iconMap[a.pkg] = icons.getOrNull(i) }
         if (!Store.bool(this, "g_init")) {
             selGames.addAll(apps.filter { it.isGame }.map { it.pkg })
             Store.setGames(this, selGames)
             Store.setBool(this, "g_init", true)
         }
         listHolder.removeAllViews()
-        rowViews.clear()
-        val games = apps.withIndex().filter { it.value.isGame }
-        val others = apps.withIndex().filter { !it.value.isGame }
-
-        fun group(title: String, list: List<IndexedValue<AppItem>>) {
-            if (list.isEmpty()) return
-            listHolder.addView(sectionHead(title).apply { setPadding(dp(4), dp(12), 0, dp(8)) })
+        val selected = apps.filter { it.pkg in selGames }
+        if (selected.isEmpty()) {
+            listHolder.addView(tv("Belum ada game dipilih. Tekan TAMBAH GAME DARI HP untuk memilih.", 12f, DIM)
+                .apply { setPadding(dp(8), dp(12), dp(8), dp(12)) })
+        } else {
             val c = card()
-            list.forEach { iv ->
-                val row = gameRow(iv.value, icons[iv.index])
+            selected.forEach { app ->
+                val row = gameRow(app, iconMap[app.pkg])
                 c.addView(row, lp(-1, -2).apply {
                     topMargin = dp(5); bottomMargin = dp(5)
                     leftMargin = dp(6); rightMargin = dp(6)
                 })
-                rowViews.add(Pair(iv.value, row))
             }
             listHolder.addView(c, lp(-1, -2))
         }
-        group("TERDETEKSI SEBAGAI GAME (${games.size})", games)
-        group("APLIKASI LAIN (${others.size})", others)
         updateCount()
         refreshCarousel()
+    }
+
+    private fun pickGameFromSystem() {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val picker = Intent(Intent.ACTION_PICK_ACTIVITY).putExtra(Intent.EXTRA_INTENT, launcher)
+        try {
+            startActivityForResult(picker, REQ_PICK_GAME)
+        } catch (_: Throwable) {
+            toast("Pemilih sistem tidak tersedia. Membuka pemilih alternatif.")
+            showFallbackGamePicker()
+        }
+    }
+
+    private fun showFallbackGamePicker() {
+        thread {
+            val apps = Games.launchable(this)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (apps.isEmpty()) {
+                    toast("Tidak ada aplikasi yang bisa dibuka.")
+                    return@runOnUiThread
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Pilih game dari HP")
+                    .setItems(apps.map { it.name }.toTypedArray()) { _, index ->
+                        val pkg = apps[index].pkg
+                        selGames.add(pkg)
+                        Store.setGames(this, selGames)
+                        loadGames()
+                        toast("Game berhasil ditambahkan.")
+                    }
+                    .setNegativeButton("BATAL", null)
+                    .show()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handleGamePickerResult(resultCode: Int, data: Intent?) {
+        if (resultCode != RESULT_OK || data == null) return
+        val chosen = data.component ?: try {
+            if (Build.VERSION.SDK_INT >= 33) data.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.component
+            else data.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.component
+        } catch (_: Throwable) { null }
+        val pkg = chosen?.packageName
+        if (pkg.isNullOrBlank() || pkg == packageName) {
+            toast("Aplikasi tidak berhasil dipilih.")
+            return
+        }
+        selGames.add(pkg)
+        Store.setGames(this, selGames)
+        loadGames()
+        toast("Game berhasil ditambahkan.")
     }
 
     private fun gameRow(a: AppItem, icon: Drawable?): View {
@@ -766,19 +803,13 @@ class MainActivity : Activity() {
         sw.setOnClickListener {
             if (sw.isChecked) selGames.add(a.pkg) else selGames.remove(a.pkg)
             Store.setGames(this, selGames)
-            updateCount()
+            loadGames()
             refreshCarousel()
         }
         r.addView(sw)
         return r
     }
 
-    private fun filterGames(q: String) {
-        val k = q.trim().lowercase()
-        rowViews.forEach { (a, v) ->
-            v.visibility = if (k.isEmpty() || a.name.lowercase().contains(k) || a.pkg.lowercase().contains(k)) View.VISIBLE else View.GONE
-        }
-    }
 
     private fun refreshPerms() {
         val ov = Settings.canDrawOverlays(this)
@@ -962,7 +993,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // ----- v10: profil per game -----
+    // ----- Profil per game -----
     private fun buildGameProf(): View {
         val box = vbox(16, 0, 16, 12)
         box.addView(tv("PROFIL GAME INI", 9f, DIM, mono = true, spacing = 0.15f).apply { setPadding(0, 0, 0, dp(6)) })
@@ -1045,8 +1076,8 @@ class MainActivity : Activity() {
         scoreFactors = tv("", 10f, DIM, mono = true)
         head.addView(scoreFactors)
         c.addView(head, lp(-1, -2))
-        dragon = DragonOrb(this, RED).apply { setOnClickListener { doOptimize() } }
-        c.addView(dragon, lp(-1, dp(230)).apply { topMargin = dp(4) })
+        snakeOrb = SnakeOrb(this, RED).apply { setOnClickListener { doOptimize() } }
+        c.addView(snakeOrb, lp(-1, dp(230)).apply { topMargin = dp(4) })
         scoreTitle = tv("--", 20f, Color.WHITE, bold = true, spacing = 0.1f).apply { gravity = Gravity.CENTER }
         scoreSub = tv("Menghitung kondisi perangkat...", 11f, DIM).apply {
             gravity = Gravity.CENTER
@@ -1083,8 +1114,8 @@ class MainActivity : Activity() {
         if (optimizing) return
         optimizing = true
         handler.removeCallbacks(optReset)
-        dragon.state = DragonOrb.RUN
-        dragon.target = 0f
+        snakeOrb.state = SnakeOrb.RUN
+        snakeOrb.target = 0f
         optBtn.state = OptimizeButton.RUN
         optBtn.target = 0f
         optBtn.text = "SCANNING 0%"
@@ -1107,7 +1138,7 @@ class MainActivity : Activity() {
     private fun onOptProgress(p: Float, label: String) {
         if (isDestroyed) return
         optBtn.target = p
-        dragon.target = p
+        snakeOrb.target = p
         optBtn.text = (if (p < 0.13f) "SCANNING " else "OPTIMIZING ") + (p * 100).toInt() + "%"
         optStatus.text = label
     }
@@ -1121,8 +1152,8 @@ class MainActivity : Activity() {
         optBtn.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         optBtn.target = 1f
         optBtn.state = OptimizeButton.DONE
-        dragon.target = 1f
-        dragon.state = if (s == null) DragonOrb.IDLE else DragonOrb.DONE
+        snakeOrb.target = 1f
+        snakeOrb.state = if (s == null) SnakeOrb.IDLE else SnakeOrb.DONE
         if (s == null) {
             optBtn.text = "GAGAL"
             optStatus.text = "Optimasi gagal. Coba lagi."
@@ -1270,18 +1301,18 @@ class MainActivity : Activity() {
         readFps()
     }
 
-    // ----- Skor performa (tampil di bola naga) -----
+    // ----- Skor performa (tampil pada animasi ular) -----
     // Skor nyata dari RAM bebas (45%), suhu baterai (35%), ruang penyimpanan (20%).
     // Faktor yang tidak terbaca dibuang dan bobotnya dinormalkan ulang.
     private fun updateScore(ramF: Float, temp: Float?, stoF: Float?) {
-        if (!::dragon.isInitialized || !::scoreTitle.isInitialized) return
+        if (!::snakeOrb.isInitialized || !::scoreTitle.isInitialized) return
         var sum = (ramF / 0.35f).coerceIn(0f, 1f) * 0.45f
         var wt = 0.45f
         if (temp != null) { sum += (1f - (temp - 30f) / 15f).coerceIn(0f, 1f) * 0.35f; wt += 0.35f }
         if (stoF != null) { sum += (stoF / 0.25f).coerceIn(0f, 1f) * 0.20f; wt += 0.20f }
         val sc = Math.round(100f * sum / wt)
         scoreNow = sc
-        dragon.score = sc
+        snakeOrb.score = sc
         val hot = temp != null && temp >= 43f
         val label: String
         val msg: String
@@ -1294,7 +1325,7 @@ class MainActivity : Activity() {
         }
         scoreTitle.text = label
         scoreTitle.setTextColor(color)
-        dragon.scoreColor = color
+        snakeOrb.scoreColor = color
         val delta = if (scoreBase >= 0) sc - scoreBase else 0
         val extra = when {
             hot -> "\nSuhu tinggi: istirahatkan HP sebentar."
@@ -1695,21 +1726,18 @@ class MainActivity : Activity() {
         prefCard.addView(switchRow("⌁", "Animasi antarmuka", "Transisi tab dan efek tekan yang lembut", motionSw))
         body.addView(prefCard, lp(-1, -2))
 
-        body.addView(sectionHead("OTOMATIS"))
+        body.addView(sectionHead("OTOMATISASI"))
         val autoCard = card()
         autoSw = styledSwitch().apply { setOnClickListener { toggleAuto(isChecked) } }
-        autoCard.addView(switchRow("↻", "Terapkan otomatis", "Pasang ulang profil setelah HP restart", autoSw))
-        body.addView(autoCard, lp(-1, -2))
-
-        body.addView(sectionHead("GAME SPACE"))
-        val gsCard = card()
+        autoCard.addView(switchRow("↻", "Pulihkan profil otomatis", "Pasang ulang pengaturan performa setelah HP restart", autoSw))
+        autoCard.addView(divider(), lp(-1, dp(1)))
         gsAutoSw = styledSwitch().apply { setOnClickListener { gsAutoToggle(isChecked) } }
-        gsCard.addView(switchRow("▣", "Game Space otomatis", "Berjalan sendiri di latar, juga setelah HP restart", gsAutoSw))
-        body.addView(gsCard, lp(-1, -2))
+        autoCard.addView(switchRow("▣", "Game Space otomatis", "Deteksi game dan tampilkan panel saat bermain", gsAutoSw))
+        body.addView(autoCard, lp(-1, -2))
 
         body.addView(sectionHead("TENTANG"))
         val about = card().apply { setPadding(dp(16), dp(15), dp(16), dp(15)) }
-        about.addView(tv("OPTIMEZ RIFFEX7  ·  V10.0 NOVA", 12f, Color.WHITE, bold = true, mono = true))
+        about.addView(tv("OPTIMEZ RIFFEX7  ·  V11.0 SERPENT", 12f, Color.WHITE, bold = true, mono = true))
         about.addView(tv("Game Space independen dengan kontrol game, optimasi, HUD, dan alat sistem.", 11f, DIM).apply {
             setPadding(0, dp(7), 0, 0)
         })
@@ -1784,16 +1812,16 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        val orb = DragonOrb(this, RED)
+        val orb = SnakeOrb(this, RED)
         col.addView(orb, lp(dp(230), dp(230)))
         col.addView(tv("RIFFEX7", 28f, Color.WHITE, bold = true, spacing = 0.3f).apply { gravity = Gravity.CENTER })
-        col.addView(tv("NOVA  ·  V10", 11f, RED, bold = true, mono = true, spacing = 0.3f).apply {
+        col.addView(tv("NOVA  ·  V11", 11f, RED, bold = true, mono = true, spacing = 0.3f).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
         })
         f.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         frame.addView(f, FrameLayout.LayoutParams(-1, -1))
-        orb.state = DragonOrb.RUN
+        orb.state = SnakeOrb.RUN
         val t0 = android.os.SystemClock.uptimeMillis()
         val step = object : Runnable {
             override fun run() {
@@ -1803,7 +1831,7 @@ class MainActivity : Activity() {
                 if (p < 1f) {
                     handler.postDelayed(this, 16)
                 } else {
-                    orb.state = DragonOrb.DONE
+                    orb.state = SnakeOrb.DONE
                     handler.postDelayed({
                         f.animate().alpha(0f).setDuration(380).withEndAction {
                             try { frame.removeView(f) } catch (e: Throwable) {}
@@ -2065,6 +2093,10 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
         super.onActivityResult(rc, res, data)
+        if (rc == REQ_PICK_GAME) {
+            handleGamePickerResult(res, data)
+            return
+        }
         if (rc != 77 || res != RESULT_OK) return
         val u = data?.data ?: return
         thread {
