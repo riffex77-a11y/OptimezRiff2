@@ -83,9 +83,12 @@ object Cpu {
 
     fun maxMhz(): Int? {
         var best = 0
-        for (i in 0..11) {
+        // Jangan mengasumsikan jumlah core maksimal 12; beberapa SoC modern memiliki lebih banyak.
+        val cpuRoot = java.io.File("/sys/devices/system/cpu")
+        val cores = cpuRoot.listFiles()?.filter { it.isDirectory && it.name.matches(Regex("cpu\\d+")) }.orEmpty()
+        for (core in cores) {
             try {
-                val v = java.io.File("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq").readText().trim().toInt()
+                val v = java.io.File(core, "cpufreq/scaling_cur_freq").readText().trim().toInt()
                 if (v > best) best = v
             } catch (e: Throwable) {}
         }

@@ -19,10 +19,10 @@ import kotlin.math.sin
 
 // Palet bersama untuk halaman-halaman baru (Monitor, Profil). Diisi dari MainActivity.
 object Pal {
-    var BG = Color.parseColor("#111214")
-    var CARD = Color.parseColor("#191B1F")
-    var TILE = Color.parseColor("#22252A")
-    var LINE = Color.parseColor("#30343A")
+    var BG = Color.parseColor("#080B12")
+    var CARD = Color.parseColor("#111827")
+    var TILE = Color.parseColor("#182235")
+    var LINE = Color.parseColor("#29364B")
     val DIM = Color.parseColor("#96999F")
     val SOFT = Color.parseColor("#C4C5C7")
     val GREEN = Color.parseColor("#3DDC97")
@@ -32,14 +32,14 @@ object Pal {
     fun init(amoled: Boolean) {
         if (amoled) {
             BG = Color.parseColor("#000000")
-            CARD = Color.parseColor("#0C0D0F")
-            TILE = Color.parseColor("#15161A")
-            LINE = Color.parseColor("#26282D")
+            CARD = Color.parseColor("#080C14")
+            TILE = Color.parseColor("#111B2B")
+            LINE = Color.parseColor("#1F2E43")
         } else {
-            BG = Color.parseColor("#111214")
-            CARD = Color.parseColor("#191B1F")
-            TILE = Color.parseColor("#22252A")
-            LINE = Color.parseColor("#30343A")
+            BG = Color.parseColor("#080B12")
+            CARD = Color.parseColor("#111827")
+            TILE = Color.parseColor("#182235")
+            LINE = Color.parseColor("#29364B")
         }
     }
 

@@ -118,7 +118,7 @@ object Insight {
     @Suppress("DEPRECATION")
     fun build(c: Context): List<Tip> {
         val out = ArrayList<Tip>()
-        if (!Sh.ready()) out.add(Tip(1, "Shizuku belum aktif. Optimasi penuh dan pembersih RAM butuh Shizuku."))
+        if (!Sh.ready()) out.add(Tip(1, "Shizuku belum aktif. Fitur sistem lanjutan memerlukan Shizuku; pemantauan dasar tetap berjalan."))
 
         val total = Act.totalMb(c).coerceAtLeast(1L)
         val freePct = Act.freeMb(c) * 100f / total
@@ -163,9 +163,9 @@ class MonitorPage(private val c: Context, private val accent: Int) {
     private val cardHolders = ArrayList<Triple<String, Int, Card>>()
 
     private val ramC = makeCard("RAM TERPAKAI", Pal.mix(accent, Color.parseColor("#4B91F1"), 0.7f), 0f, 100f, false)
-    private val cpuC = makeCard("CPU TERTINGGI", Pal.mix(accent, Color.parseColor("#A47AF5"), 0.7f), 0f, 3500f, true)
+    private val cpuC = makeCard("CPU CLOCK", Pal.mix(accent, Color.parseColor("#A47AF5"), 0.7f), 0f, 3500f, true)
     private val tmpC = makeCard("SUHU BATERAI", Pal.AMBER, 20f, 50f, false)
-    private val pngC = makeCard("PING", Pal.GREEN, 0f, 200f, true)
+    private val pngC = makeCard("NETWORK LATENCY", Pal.GREEN, 0f, 200f, true)
     private val batC = makeCard("BATERAI", Pal.mix(accent, Pal.GREEN, 0.5f), 0f, 100f, false)
     private val tipBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
     private val sessBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
@@ -318,7 +318,7 @@ class MonitorPage(private val c: Context, private val accent: Int) {
                                 pngC.spark.push(ms.toFloat())
                                 pngC.value.text = "$ms ms"
                                 pngC.value.setTextColor(if (ms < 60) Color.WHITE else if (ms < 120) Pal.AMBER else Pal.BAD)
-                                pngC.sub.text = "ke 1.1.1.1"
+                                pngC.sub.text = "TCP ke 1.1.1.1:53 · bukan ping server game"
                                 stat(pngC, "ms")
                             } else {
                                 pngC.value.text = "--"
@@ -327,7 +327,7 @@ class MonitorPage(private val c: Context, private val accent: Int) {
                             if (cpu != null) {
                                 cpuC.spark.push(cpu.toFloat())
                                 cpuC.value.text = String.format(Locale.US, "%.2f GHz", cpu / 1000f)
-                                cpuC.sub.text = "frekuensi inti tertinggi"
+                                cpuC.sub.text = "frekuensi inti tertinggi · bukan utilisasi CPU"
                                 stat(cpuC, "MHz")
                             } else {
                                 cpuC.value.text = "--"

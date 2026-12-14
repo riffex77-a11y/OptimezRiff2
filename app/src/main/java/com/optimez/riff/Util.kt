@@ -261,8 +261,9 @@ object Act {
             n = t.size
             if (t.isNotEmpty()) Sh.run(t.joinToString("; ") { "am kill $it" })
         }
-        Sh.run("am kill-all")
-        Thread.sleep(900)
+        // Hanya hentikan paket cached pihak ketiga yang lolos filter dan daftar proteksi.
+        // Hindari `am kill-all` karena dapat menghentikan layanan sistem/aplikasi lain.
+        Thread.sleep(500)
         return Triple(before, freeMb(c), n)
     }
 
@@ -341,13 +342,14 @@ object Act {
 
     fun recStop(): Boolean = Sh.ok("kill -2 \$(pidof screenrecord)")
 
+    // Ini mengukur waktu koneksi TCP ke resolver publik, bukan ICMP atau ping server game.
+    // use{} memastikan socket selalu ditutup, termasuk ketika connect() gagal.
     fun ping(): String = try {
-        val sk = Socket()
-        val st = System.nanoTime()
-        sk.connect(InetSocketAddress("1.1.1.1", 53), 1500)
-        val ms = (System.nanoTime() - st) / 1_000_000
-        sk.close()
-        "$ms"
+        Socket().use { sk ->
+            val st = System.nanoTime()
+            sk.connect(InetSocketAddress("1.1.1.1", 53), 1500)
+            ((System.nanoTime() - st) / 1_000_000).toString()
+        }
     } catch (e: Throwable) { "--" }
 }
 

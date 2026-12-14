@@ -1102,9 +1102,9 @@ class GameSpaceService : Service() {
         if (cur >= 2 && Sh.ready()) {
             Prof.begin(this, 1)
             Store.log(this, "PELINDUNG SUHU " + String.format(Locale.US, "%.0f", t) + "C -> SEIMBANG")
-            showBanner(String.format(Locale.US, "HP PANAS %.0f°C", t), "Profil diturunkan sementara ke SEIMBANG")
+            showBanner(String.format(Locale.US, "BATERAI PANAS %.0f°C", t), "Profil diturunkan sementara ke SEIMBANG")
         } else {
-            showBanner(String.format(Locale.US, "HP PANAS %.0f°C", t), "Istirahatkan HP sebentar")
+            showBanner(String.format(Locale.US, "BATERAI PANAS %.0f°C", t), "Istirahatkan HP sebentar")
         }
     }
 
@@ -1131,7 +1131,7 @@ class GameSpaceService : Service() {
                 free < 600 -> "RAM RENDAH, COBA BOOST"
                 else -> "AMAN"
             }
-            done(String.format(Locale.US, "PING %dms (%d-%d)  %.1f°C  RAM %dMB  >>  %s", avg, mn, mx, t, free, verdict))
+            done(String.format(Locale.US, "TCP %dms (%d-%d)  %.1f°C  RAM %dMB  >>  %s", avg, mn, mx, t, free, verdict))
         }
     }
 

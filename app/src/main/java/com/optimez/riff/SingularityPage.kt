@@ -43,8 +43,8 @@ class SingularityPage(private val context: Context, private val accent: Int) {
     }
     private fun build(): View {
         val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(24)) }
-        body.addView(text("SINGULARITY", 23f, Color.WHITE, true))
-        body.addView(text("V14 • HYBRID INTELLIGENCE CORE", 10f, accent, true).apply { setPadding(0, dp(3), 0, dp(14)) })
+        body.addView(text("DEVICE INTELLIGENCE", 23f, Color.WHITE, true))
+        body.addView(text("V15 • DEVICE INTELLIGENCE", 10f, accent, true).apply { setPadding(0, dp(3), 0, dp(14)) })
         val statusCard = card()
         status = text("INITIALIZING DEVICE PROFILE…", 12f, Color.WHITE, true)
         profile = text("OUROBOROS 3.0  •  ANALYZING", 10f, accent, true)
@@ -71,7 +71,7 @@ class SingularityPage(private val context: Context, private val accent: Int) {
 
         val note = card()
         note.addView(text("HYBRID SAFETY MODEL", 10f, accent, true))
-        note.addView(text("V14 telemetry is read-only by default. Shizuku unlocks only features whose command and permission checks pass. No hidden CPU/GPU overclock, thermal-limit override, process killing, or background tuning is performed by this intelligence panel.", 11f, Color.LTGRAY).apply { setPadding(0, dp(7), 0, 0) })
+        note.addView(text("Device telemetry is read-only by default. Shizuku unlocks only features whose command and permission checks pass. No hidden CPU/GPU overclock, thermal-limit override, process killing, or background tuning is performed by this intelligence panel.", 11f, Color.LTGRAY).apply { setPadding(0, dp(7), 0, 0) })
         body.addView(note)
         val scroll = ScrollView(context).apply { isFillViewport = true; addView(body) }
         return scroll
