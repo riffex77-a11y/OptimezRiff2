@@ -151,6 +151,7 @@ class MainActivity : Activity() {
     private var amoled = false
     private lateinit var monitor: MonitorPage
     private lateinit var player: PlayerPage
+    private lateinit var singularity: SingularityPage
     private val gpViews = ArrayList<TextView>()
     private lateinit var gpDescTv: TextView
     private val settingsIdx = 4
@@ -421,6 +422,8 @@ class MainActivity : Activity() {
         pages.add(player.view)
         pages.add(buildTerminalPage())
         pages.add(buildSettingsPage())
+        singularity = SingularityPage(this, RED)
+        pages.add(singularity.view)
         pages.forEach { content.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         root.addView(content, lp(-1, 0, 1f))
 
@@ -430,7 +433,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(BG)
         }
-        val navs = listOf("▣" to "GAME", "↗" to "MONITOR", "★" to "PROFIL", ">_" to "TERMINAL", "⚙" to "SETELAN")
+        val navs = listOf("▣" to "GAME", "↗" to "MONITOR", "★" to "PROFIL", ">_" to "TERMINAL", "⚙" to "SETELAN", "✧" to "SINGULARITY")
         navs.forEachIndexed { i, n ->
             val col = LinearLayout(this)
             col.orientation = LinearLayout.VERTICAL
@@ -486,6 +489,7 @@ class MainActivity : Activity() {
         if (i == 0) refreshPerms()
         if (::monitor.isInitialized) { if (i == 1) monitor.start() else monitor.stop() }
         if (i == 2 && ::player.isInitialized) player.refresh()
+        if (::singularity.isInitialized) { if (i == 5) singularity.start() else singularity.stop() }
         if (i == settingsIdx && ::motionSw.isInitialized) motionSw.isChecked = Store.bool(this, "motion", true)
     }
 
@@ -1622,7 +1626,7 @@ class MainActivity : Activity() {
         val batteryPct = if (level >= 0 && scale > 0) (level * 100 / scale) else -1
         val total = Act.totalMb(this)
         val free = Act.freeMb(this)
-        val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "12.0" } catch (_: Throwable) { "12.0" }
+        val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "14.0" } catch (_: Throwable) { "14.0" }
         return buildString {
             appendLine("OPTIMEZ RIFF — LAPORAN DIAGNOSTIK")
             appendLine("Versi aplikasi: $version")
@@ -1867,6 +1871,7 @@ class MainActivity : Activity() {
         handler.post(permTick)
         if (curTab == 0) { handler.removeCallbacks(homeTick); handler.post(homeTick) }
         if (curTab == 1 && ::monitor.isInitialized) monitor.start()
+        if (curTab == 5 && ::singularity.isInitialized) singularity.start()
         renderHist()
         if (GS.setupDone(this) && GS.enabled(this)) GS.ensure(this)
     }
@@ -1876,11 +1881,13 @@ class MainActivity : Activity() {
         handler.removeCallbacks(permTick)
         handler.removeCallbacks(homeTick)
         if (::monitor.isInitialized) monitor.stop()
+        if (::singularity.isInitialized) singularity.stop()
         super.onPause()
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(optReset)
+        if (::singularity.isInitialized) singularity.stop()
         Shizuku.removeRequestPermissionResultListener(permListener)
         super.onDestroy()
     }
