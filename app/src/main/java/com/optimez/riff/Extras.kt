@@ -140,6 +140,7 @@ object Play {
     @Synchronized
     fun add(c: android.content.Context, pkg: String, secs: Long) {
         if (secs <= 0L) return
+        Store.setStr(c, "life_secs", ((Store.str(c, "life_secs").toLongOrNull() ?: 0L) + secs).toString())
         val d = day(0)
         val lines = Store.str(c, "playlog").split("\n").filter { it.isNotBlank() }.toMutableList()
         var found = false

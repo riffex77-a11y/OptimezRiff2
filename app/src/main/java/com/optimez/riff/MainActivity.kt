@@ -43,10 +43,10 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
-    private val BG = Color.parseColor("#111214")
-    private val CARD = Color.parseColor("#191B1F")
-    private val TILE = Color.parseColor("#22252A")
-    private val LINE = Color.parseColor("#30343A")
+    private var BG = Color.parseColor("#111214")
+    private var CARD = Color.parseColor("#191B1F")
+    private var TILE = Color.parseColor("#22252A")
+    private var LINE = Color.parseColor("#30343A")
     private var RED = Color.parseColor("#E0444E")
     private val DIM = Color.parseColor("#96999F")
     private val SOFT = Color.parseColor("#C4C5C7")
@@ -158,6 +158,14 @@ class MainActivity : Activity() {
     private var fpsBusy = false
     private var curTab = 0
 
+    // v10 NOVA: monitor live, profil, profil per game, AMOLED, splash
+    private var amoled = false
+    private lateinit var monitor: MonitorPage
+    private lateinit var player: PlayerPage
+    private val gpViews = ArrayList<TextView>()
+    private lateinit var gpDescTv: TextView
+    private val settingsIdx = 4
+
     // v6 personalization
     private lateinit var accentInfo: TextView
     private lateinit var motionSw: Switch
@@ -241,7 +249,7 @@ class MainActivity : Activity() {
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.parseColor("#1C1F24"), CARD)).apply {
+            intArrayOf(if (amoled) CARD else Color.parseColor("#1C1F24"), CARD)).apply {
             cornerRadius = dp(18).toFloat()
             setStroke(dp(1), LINE)
         }
@@ -361,6 +369,9 @@ class MainActivity : Activity() {
         super.onCreate(s)
         Shizuku.addRequestPermissionResultListener(permListener)
         RED = accentColor(Store.int(this, "accent", 0))
+        amoled = Store.bool(this, "amoled", false)
+        Pal.init(amoled)
+        BG = Pal.BG; CARD = Pal.CARD; TILE = Pal.TILE; LINE = Pal.LINE
         window.statusBarColor = BG
         window.navigationBarColor = BG
         selGames.addAll(Store.games(this))
@@ -368,7 +379,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#15171B"), BG))
+                intArrayOf(if (amoled) BG else Color.parseColor("#15171B"), BG))
             fitsSystemWindows = true
         }
 
@@ -416,6 +427,10 @@ class MainActivity : Activity() {
         // ----- Pages -----
         val content = FrameLayout(this)
         pages.add(buildGamePage())
+        monitor = MonitorPage(this, RED)
+        pages.add(monitor.view)
+        player = PlayerPage(this, RED)
+        pages.add(player.view)
         pages.add(buildTerminalPage())
         pages.add(buildSettingsPage())
         pages.forEach { content.addView(it, FrameLayout.LayoutParams(-1, -1)) }
@@ -427,7 +442,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(BG)
         }
-        val navs = listOf("▣" to "GAME", ">_" to "TERMINAL", "⚙" to "SETELAN")
+        val navs = listOf("▣" to "GAME", "↗" to "MONITOR", "★" to "PROFIL", ">_" to "TERMINAL", "⚙" to "SETELAN")
         navs.forEachIndexed { i, n ->
             val col = LinearLayout(this)
             col.orientation = LinearLayout.VERTICAL
@@ -452,6 +467,10 @@ class MainActivity : Activity() {
         onboard = buildOnboarding()
         frame.addView(onboard, FrameLayout.LayoutParams(-1, -1))
         onboard.visibility = if (GS.setupDone(this)) View.GONE else View.VISIBLE
+        if (!SplashState.shown) {
+            SplashState.shown = true
+            showSplash(frame)
+        }
         setContentView(frame)
         selectTab(0)
         renderHist()
@@ -477,7 +496,9 @@ class MainActivity : Activity() {
         tabIcons.forEachIndexed { k, t -> t.setTextColor(if (k == i) RED else DIM) }
         tabBars.forEachIndexed { k, b -> b.background = if (k == i) rr(RED, 0, 2) else null }
         if (i == 0) refreshPerms()
-        if (i == 2 && ::motionSw.isInitialized) motionSw.isChecked = Store.bool(this, "motion", true)
+        if (::monitor.isInitialized) { if (i == 1) monitor.start() else monitor.stop() }
+        if (i == 2 && ::player.isInitialized) player.refresh()
+        if (i == settingsIdx && ::motionSw.isInitialized) motionSw.isChecked = Store.bool(this, "motion", true)
     }
 
     // ================= PAGE: GAME =================
@@ -884,6 +905,7 @@ class MainActivity : Activity() {
         }
         cb.addView(carName, lp(-1, -2))
         cb.addView(carSub, lp(-1, -2))
+        cb.addView(buildGameProf(), lp(-1, -2))
         val play = OptimizeButton(this, RED).apply {
             icon = Ico.PLAY
             text = "PLAY"
@@ -933,10 +955,51 @@ class MainActivity : Activity() {
         carSub.text = item.pkg
         carCount.text = String.format(Locale.US, "%02d / %02d", i + 1, carTotal)
         carDots.count = carTotal
+        if (::gpDescTv.isInitialized) paintGameProf()
         if (changed) {
             Store.setStr(this, "car_sel", item.pkg)
             if (::tFps.isInitialized) setFps(null, "Menunggu game aktif")
         }
+    }
+
+    // ----- v10: profil per game -----
+    private fun buildGameProf(): View {
+        val box = vbox(16, 0, 16, 12)
+        box.addView(tv("PROFIL GAME INI", 9f, DIM, mono = true, spacing = 0.15f).apply { setPadding(0, 0, 0, dp(6)) })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val labels = listOf("AUTO", "HEMAT", "SEIMB.", "PERFO.", "TURBO")
+        labels.forEachIndexed { i, l ->
+            val t = tv(l, 9.5f, DIM, bold = true, mono = true)
+            t.gravity = Gravity.CENTER
+            t.setPadding(0, dp(9), 0, dp(9))
+            t.setOnClickListener { fx(it); pickGameProf(i - 1) }
+            row.addView(t, lp(0, -2, 1f).apply { if (i > 0) leftMargin = dp(5) })
+            gpViews.add(t)
+        }
+        box.addView(row, lp(-1, -2))
+        gpDescTv = tv("", 10f, DIM).apply { setPadding(0, dp(6), 0, 0) }
+        box.addView(gpDescTv, lp(-1, -2))
+        return box
+    }
+
+    private fun paintGameProf() {
+        val pkg = curPkg ?: return
+        val cur = Prof.forGame(this, pkg)
+        gpViews.forEachIndexed { k, t ->
+            val on = (k - 1) == cur
+            t.background = if (on) rr(RED, 0, 10) else rr(TILE, LINE, 10)
+            t.setTextColor(if (on) Color.WHITE else DIM)
+        }
+        gpDescTv.text = if (cur < 0) "Mengikuti profil global: " + profNames[Store.int(this, "prof", 1).coerceIn(0, 3)] + "."
+        else "Dipasang otomatis saat game ini dibuka: " + profDesc[cur]
+    }
+
+    private fun pickGameProf(v: Int) {
+        val pkg = curPkg ?: return
+        Prof.setForGame(this, pkg, v)
+        paintGameProf()
+        Store.log(this, (if (v < 0) "PROFIL AUTO " else "PROFIL " + profNames[v] + " ") + curName.take(18))
+        renderHist()
     }
 
     private fun playSelected() {
@@ -1066,6 +1129,7 @@ class MainActivity : Activity() {
             handler.postDelayed(optReset, 4000)
             return
         }
+        Store.setInt(this, "opt_cnt", Store.int(this, "opt_cnt", 0) + 1)
         val d = s.ramAfter - s.ramBefore
         optBtn.text = "SELESAI"
         val parts = ArrayList<String>()
@@ -1608,6 +1672,20 @@ class MainActivity : Activity() {
             body.addView(colorRow, lp(-1, -2).apply { if (rowStart > 0) topMargin = dp(7) })
         }
 
+        body.addView(sectionHead("TAMPILAN"))
+        val themeCard = card()
+        val amoledSw = styledSwitch().apply {
+            isChecked = amoled
+            setOnCheckedChangeListener { _, checked ->
+                if (checked != amoled) {
+                    Store.setBool(this@MainActivity, "amoled", checked)
+                    recreate()
+                }
+            }
+        }
+        themeCard.addView(switchRow("●", "Mode AMOLED", "Hitam pekat. Hemat baterai di layar OLED", amoledSw))
+        body.addView(themeCard, lp(-1, -2))
+
         body.addView(sectionHead("PENGALAMAN"))
         val prefCard = card()
         motionSw = styledSwitch().apply {
@@ -1631,7 +1709,7 @@ class MainActivity : Activity() {
 
         body.addView(sectionHead("TENTANG"))
         val about = card().apply { setPadding(dp(16), dp(15), dp(16), dp(15)) }
-        about.addView(tv("OPTIMEZ RIFFEX7  ·  V9.0", 12f, Color.WHITE, bold = true, mono = true))
+        about.addView(tv("OPTIMEZ RIFFEX7  ·  V10.0 NOVA", 12f, Color.WHITE, bold = true, mono = true))
         about.addView(tv("Game Space independen dengan kontrol game, optimasi, HUD, dan alat sistem.", 11f, DIM).apply {
             setPadding(0, dp(7), 0, 0)
         })
@@ -1695,12 +1773,55 @@ class MainActivity : Activity() {
         return pg
     }
 
+    // ================= Splash NOVA =================
+    private fun showSplash(frame: FrameLayout) {
+        val f = FrameLayout(this).apply {
+            setBackgroundColor(BG)
+            isClickable = true
+        }
+        f.addView(Aurora(this, RED, BG, 0), FrameLayout.LayoutParams(-1, -1))
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val orb = DragonOrb(this, RED)
+        col.addView(orb, lp(dp(230), dp(230)))
+        col.addView(tv("RIFFEX7", 28f, Color.WHITE, bold = true, spacing = 0.3f).apply { gravity = Gravity.CENTER })
+        col.addView(tv("NOVA  ·  V10", 11f, RED, bold = true, mono = true, spacing = 0.3f).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, 0)
+        })
+        f.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        frame.addView(f, FrameLayout.LayoutParams(-1, -1))
+        orb.state = DragonOrb.RUN
+        val t0 = android.os.SystemClock.uptimeMillis()
+        val step = object : Runnable {
+            override fun run() {
+                if (isDestroyed) return
+                val p = ((android.os.SystemClock.uptimeMillis() - t0) / 1500f).coerceIn(0f, 1f)
+                orb.target = 1f - (1f - p) * (1f - p)
+                if (p < 1f) {
+                    handler.postDelayed(this, 16)
+                } else {
+                    orb.state = DragonOrb.DONE
+                    handler.postDelayed({
+                        f.animate().alpha(0f).setDuration(380).withEndAction {
+                            try { frame.removeView(f) } catch (e: Throwable) {}
+                        }.start()
+                    }, 650)
+                }
+            }
+        }
+        handler.post(step)
+    }
+
     // ================= Lifecycle =================
     override fun onResume() {
         super.onResume()
         handler.post(tick)
         handler.post(permTick)
         if (curTab == 0) { handler.removeCallbacks(homeTick); handler.post(homeTick) }
+        if (curTab == 1 && ::monitor.isInitialized) monitor.start()
         renderHist()
         if (GS.setupDone(this) && GS.enabled(this)) GS.ensure(this)
     }
@@ -1709,6 +1830,7 @@ class MainActivity : Activity() {
         handler.removeCallbacks(tick)
         handler.removeCallbacks(permTick)
         handler.removeCallbacks(homeTick)
+        if (::monitor.isInitialized) monitor.stop()
         super.onPause()
     }
 

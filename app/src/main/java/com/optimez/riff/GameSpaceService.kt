@@ -72,6 +72,10 @@ class GameSpaceService : Service() {
     private var curGame: String? = null
     private var curName = ""
     private var sessionStart = 0L
+    private var sessMaxT = 0f
+    private var sessBat0 = -1
+    private var sessFpsSum = 0L
+    private var sessFpsN = 0
     private var lastBoostPkg = ""
     private var lastBoostAt = 0L
     private var lastPing = "--"
@@ -174,6 +178,7 @@ class GameSpaceService : Service() {
     }
 
     private fun applyFps(f: Int?) {
+        if (f != null && curGame != null) { sessFpsSum += f; sessFpsN++ }
         lastFps = f?.toString() ?: "--"
         fpsTv?.text = lastFps
         renderHud()
@@ -295,7 +300,11 @@ class GameSpaceService : Service() {
         fpsThread?.quitSafely()
         ui.removeCallbacksAndMessages(null)
         flushPlay()
-        if (curGame != null) restoreEnv()
+        if (curGame != null) {
+            curGame?.let { g -> try { saveSession(g) } catch (e: Throwable) {} }
+            restoreEnv()
+            Prof.end(this)
+        }
         curGame = null
         panel?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
         bubble?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
@@ -456,6 +465,16 @@ class GameSpaceService : Service() {
         curName = labelOf(pkg)
         sessionStart = System.currentTimeMillis()
         flushAt = sessionStart
+        val bn = batNow()
+        sessBat0 = bn.first
+        sessMaxT = bn.second
+        sessFpsSum = 0L
+        sessFpsN = 0
+        val gp = Prof.forGame(this, pkg)
+        if (gp in 0..3) {
+            Prof.begin(this, gp)
+            Store.log(this, "PROFIL " + Prof.names[gp] + " " + curName)
+        }
         topOff = 0
         transCount = 0
         offCount = 0
@@ -478,6 +497,8 @@ class GameSpaceService : Service() {
     private fun exit(silent: Boolean = false) {
         flushPlay()
         val mins = (System.currentTimeMillis() - sessionStart) / 60000
+        curGame?.let { g -> try { saveSession(g) } catch (e: Throwable) {} }
+        Prof.end(this)
         curGame = null
         topOff = 0
         transCount = 0
@@ -526,6 +547,26 @@ class GameSpaceService : Service() {
         val now = System.currentTimeMillis()
         val secs = (now - flushAt) / 1000
         if (secs > 0L) { Play.add(this, g, secs); flushAt = now }
+        val bt = batNow().second
+        if (bt > sessMaxT) sessMaxT = bt
+    }
+
+    // Baca baterai: (persen, suhu C). Persen -1 bila tidak terbaca.
+    private fun batNow(): Pair<Int, Float> {
+        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val lvl = b?.getIntExtra("level", -1) ?: -1
+        val sc = b?.getIntExtra("scale", 100) ?: 100
+        val t = (b?.getIntExtra("temperature", 0) ?: 0) / 10f
+        return Pair(if (lvl >= 0 && sc > 0) lvl * 100 / sc else -1, t)
+    }
+
+    private fun saveSession(g: String) {
+        val secs = (System.currentTimeMillis() - sessionStart) / 1000
+        val now = batNow()
+        if (now.second > sessMaxT) sessMaxT = now.second
+        val drop = if (sessBat0 >= 0 && now.first >= 0) sessBat0 - now.first else 0
+        val fps = if (sessFpsN > 0) (sessFpsSum / sessFpsN).toInt() else 0
+        Sess.save(this, g, curName, secs, drop.coerceAtLeast(0), sessMaxT, fps)
     }
 
     private fun removeBanner() {

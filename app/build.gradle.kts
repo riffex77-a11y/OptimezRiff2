@@ -9,8 +9,8 @@ android {
         applicationId = "com.optimez.riff"
         minSdk = 24
         targetSdk = 34
-        versionCode = 15
-        versionName = "9.0"
+        versionCode = 16
+        versionName = "10.0"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
