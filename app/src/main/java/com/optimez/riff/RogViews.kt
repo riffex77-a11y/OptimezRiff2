@@ -13,6 +13,7 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.os.SystemClock
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ScrollView
@@ -85,11 +86,16 @@ class RogFrame(
     private val hexP = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edgeP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private var pulse = 0f
+    private var lastDraw = 0L
     private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 2400
         repeatCount = ValueAnimator.INFINITE
         repeatMode = ValueAnimator.REVERSE
-        addUpdateListener { pulse = it.animatedValue as Float; invalidate() }
+        addUpdateListener {
+            pulse = it.animatedValue as Float
+            val n = SystemClock.uptimeMillis()
+            if (n - lastDraw >= 50L) { lastDraw = n; invalidate() }   // maks ~20 fps agar ringan
+        }
     }
 
     init {

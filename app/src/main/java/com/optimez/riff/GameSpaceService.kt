@@ -6,6 +6,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.animation.ValueAnimator
+import android.app.AppOpsManager
+import android.app.KeyguardManager
+import android.os.PowerManager
+import java.util.concurrent.atomic.AtomicBoolean
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -104,6 +108,15 @@ class GameSpaceService : Service() {
     private var hzTv: TextView? = null
 
     private var offCount = 0
+    private var nullCount = 0
+    private var homes: Set<String>? = null
+    private var fpsThread: HandlerThread? = null
+    private var fpsH: Handler? = null
+    private var opWatch: AppOpsManager.OnOpChangedListener? = null
+    private val pinging = AtomicBoolean(false)
+    private var hudFree = 0L
+    private var hudT = 0f
+    private var hudHz = ""
     private var pollN = 0
     private var lastBubbleTry = 0L
     private val envLock = Any()
@@ -122,16 +135,61 @@ class GameSpaceService : Service() {
 
     private val pollTask = object : Runnable {
         override fun run() {
-            val p = try { tracker?.current() } catch (e: Throwable) { null }
+            val ovOk = Settings.canDrawOverlays(this@GameSpaceService)
+            val p = if (ovOk) { try { tracker?.current() } catch (e: Throwable) { null } } else null
             pollN++
             val chk = pollN % 5 == 0
-            ui.post { if (alive) { onFg(p); watchdog(chk) } }
-            poll?.postDelayed(this, 2000)
+            ui.post { if (alive) { onFg(p, ovOk); watchdog(chk) } }
+            poll?.postDelayed(this, if (Games.hasUsage(this@GameSpaceService)) 1000L else 2000L)
         }
     }
 
     private val fadeTask = Runnable {
         bubble?.animate()?.alpha(0.4f)?.setDuration(300)?.start()
+    }
+
+    // FPS dibaca tiap 1 dtk hanya saat panel/HUD terlihat. Tanpa data valid -> "--" (tidak ada angka palsu).
+    private val fpsTask = object : Runnable {
+        override fun run() {
+            val pkg = curGame
+            if (pkg != null && (panel != null || hud != null) && Sh.ready()) {
+                val f = try { Fps.read(pkg) } catch (e: Throwable) { null }
+                ui.post { applyFps(f) }
+            } else if (lastFps != "--") {
+                ui.post { applyFps(null) }
+            }
+            fpsH?.postDelayed(this, 1000)
+        }
+    }
+
+    private fun applyFps(f: Int?) {
+        lastFps = f?.toString() ?: "--"
+        fpsTv?.text = lastFps
+        renderHud()
+    }
+
+    private fun renderHud() {
+        val h = hud ?: return
+        h.text = "RAM ${hudFree}M  ${String.format(Locale.US, "%.0f", hudT)}°C  ${lastPing}ms  ${lastFps}fps  ${hudHz}Hz  " +
+            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+    }
+
+    private fun watchOps() {
+        try {
+            val am = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val l = AppOpsManager.OnOpChangedListener { _, _ -> ui.post { if (alive) watchdog(true) } }
+            am.startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, l)
+            am.startWatchingMode(AppOpsManager.OPSTR_GET_USAGE_STATS, packageName, l)
+            opWatch = l
+        } catch (e: Throwable) {}
+    }
+
+    private fun unwatchOps() {
+        try {
+            val l = opWatch ?: return
+            (getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager).stopWatchingMode(l)
+        } catch (e: Throwable) {}
+        opWatch = null
     }
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -148,11 +206,6 @@ class GameSpaceService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (!Settings.canDrawOverlays(this)) {
-            GS.notifyMissing(this, GS.required(this))
-            stopSelf()
-            return START_NOT_STICKY
-        }
         GS.running = true
         if (!alive) {
             alive = true
@@ -160,6 +213,10 @@ class GameSpaceService : Service() {
             pollThread = HandlerThread("riff-poll").also { it.start() }
             poll = Handler(pollThread!!.looper)
             poll?.post(pollTask)
+            fpsThread = HandlerThread("riff-fps").also { it.start() }
+            fpsH = Handler(fpsThread!!.looper)
+            fpsH?.post(fpsTask)
+            watchOps()
         }
         reportState()
         return START_STICKY
@@ -172,6 +229,7 @@ class GameSpaceService : Service() {
     }
 
     private fun idleText(): String = when {
+        !Settings.canDrawOverlays(this) -> "Izin 'Tampil di atas app lain' dicabut. Ketuk untuk memulihkan."
         Store.games(this).isEmpty() -> "Pilih minimal satu game di Optimez Riff."
         !Games.hasUsage(this) && !Sh.ready() -> "Akses penggunaan belum aktif. Game tidak dapat dideteksi."
         else -> "Siaga. Game Space muncul saat game pilihan dibuka."
@@ -204,9 +262,9 @@ class GameSpaceService : Service() {
     }
 
     private fun onPermLost() {
-        if (curGame != null) exit()
+        if (curGame != null) exit(true)
         GS.notifyMissing(this, GS.required(this))
-        stopSelf()
+        notif(idleText())
     }
 
     override fun onConfigurationChanged(c: Configuration) {
@@ -218,8 +276,11 @@ class GameSpaceService : Service() {
     override fun onDestroy() {
         alive = false
         GS.running = false
+        unwatchOps()
         poll?.removeCallbacksAndMessages(null)
         pollThread?.quitSafely()
+        fpsH?.removeCallbacksAndMessages(null)
+        fpsThread?.quitSafely()
         ui.removeCallbacksAndMessages(null)
         if (curGame != null) restoreEnv()
         curGame = null
@@ -311,16 +372,55 @@ class GameSpaceService : Service() {
         pkg == "com.android.systemui" || pkg == "android" ||
             pkg.contains("permissioncontroller") || pkg == imePackage()
 
-    private fun onFg(pkg: String?) {
-        if (pkg == null) return
-        if (pkg in Store.games(this)) {
+    private fun homePackages(): Set<String> {
+        homes?.let { return it }
+        val s = HashSet<String>()
+        try {
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            @Suppress("DEPRECATION")
+            for (ri in packageManager.queryIntentActivities(i, 0)) s.add(ri.activityInfo.packageName)
+        } catch (e: Throwable) {}
+        homes = s
+        return s
+    }
+
+    private fun isHome(pkg: String): Boolean = pkg in homePackages() || pkg.contains("launcher")
+
+    private fun screenActive(): Boolean = try {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        pm.isInteractive && !km.isKeyguardLocked
+    } catch (e: Throwable) { true }
+
+    // pkg: null = tidak ada data, "" = tidak ada app di depan (mis. layar mati).
+    private fun onFg(pkg: String?, ovOk: Boolean) {
+        if (!ovOk) {
+            if (curGame != null) onPermLost()
+            return
+        }
+        if (!screenActive()) {
+            if (curGame != null) exit(true)
+            return
+        }
+        if (pkg == null) {
+            if (curGame != null && ++nullCount >= 6) { nullCount = 0; exit(true) }
+            return
+        }
+        nullCount = 0
+        if (pkg.isNotEmpty() && pkg in Store.games(this)) {
             offCount = 0
             if (curGame != pkg) enter(pkg)
             return
         }
         if (curGame == null) return
-        if (isTransient(pkg)) return
-        // Keluar hanya jika bukan-game bertahan >= 2 siklus (~4 dtk), supaya tidak berkedip.
+        if (pkg.isNotEmpty() && isTransient(pkg)) return
+        // Kembali ke home / recents: overlay langsung hilang.
+        if (pkg.isNotEmpty() && isHome(pkg)) {
+            offCount = 0
+            exit()
+            return
+        }
+        // Lainnya: tutup bila bertahan >= 2 siklus agar tidak berkedip.
         offCount++
         if (offCount >= 2) {
             offCount = 0
@@ -334,6 +434,9 @@ class GameSpaceService : Service() {
         curName = labelOf(pkg)
         sessionStart = System.currentTimeMillis()
         offCount = 0
+        nullCount = 0
+        lastFps = "--"
+        Fps.reset()
         applyGesture(Store.bool(this, "g_gest"))
         addBubble()
         applyFilter(Store.int(this, "g_filter", 0))
@@ -346,7 +449,7 @@ class GameSpaceService : Service() {
         if (Store.bool(this, "g_auto", true)) autoBoost(pkg)
     }
 
-    private fun exit() {
+    private fun exit(silent: Boolean = false) {
         val mins = (System.currentTimeMillis() - sessionStart) / 60000
         curGame = null
         hidePanel()
@@ -357,7 +460,8 @@ class GameSpaceService : Service() {
         restoreEnv()
         ui.removeCallbacks(tick)
         notif(idleText())
-        toast("Game Space ditutup. Sesi $mins menit")
+        lastFps = "--"
+        if (!silent) toast("Game Space ditutup. Sesi $mins menit")
     }
 
     private fun autoBoost(pkg: String) {
@@ -929,7 +1033,7 @@ class GameSpaceService : Service() {
             return r
         }
         val cRam = cell("RAM FREE", null)
-        val cFps = cell("FPS ~", null)
+        val cFps = cell("FPS", null)
         val cHz = cell("DISPLAY", null)
         val tg = LineGraph(this); val pg = LineGraph(this)
         val cTemp = cell("TEMP", tg)
@@ -1174,6 +1278,7 @@ class GameSpaceService : Service() {
 
     @Suppress("DEPRECATION")
     private fun updateStats() {
+        if (panel == null && hud == null) return   // tidak ada yang ditampilkan -> tidak perlu bekerja
         val free = Act.freeMb(this)
         val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val t = (b?.getIntExtra("temperature", 0) ?: 0) / 10f
@@ -1190,30 +1295,34 @@ class GameSpaceService : Service() {
         tempGraph?.push(t)
         hzTv?.text = "$hzs Hz"
         subTv?.text = "SESI $sess  •  BAT $pct%"
-        hud?.text = "RAM ${free}M  ${String.format(Locale.US, "%.0f", t)}°C  ${lastPing}ms  ${lastFps}fps  ${hzs}Hz  " +
-            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        hudFree = free
+        hudT = t
+        hudHz = hzs
+        renderHud()
 
-        val pkg = curGame
-        val wantFps = pkg != null && (panel != null || hud != null)
         val wantCpu = panel != null
-        thread {
-            val ms = Act.ping()
-            val fps = if (wantFps && pkg != null) Fps.read(pkg) else null
-            val cpu = if (wantCpu) Cpu.maxMhz() else null
-            ui.post {
-                lastPing = ms
-                pingTv?.text = "$ms ms"
-                ms.toIntOrNull()?.let { pingGraph?.push(it.toFloat()) }
-                if (fps != null) lastFps = fps.toString()
-                fpsTv?.text = fps?.toString() ?: "--"
-                val cv = cpuTv
-                if (cv != null) {
-                    if (cpu != null) {
-                        cv.text = String.format(Locale.US, "CPU  %.2f GHz", cpu / 1000f)
-                        cv.visibility = View.VISIBLE
-                    } else {
-                        cv.visibility = View.GONE
+        if (pinging.compareAndSet(false, true)) {
+            thread {
+                try {
+                    val ms = Act.ping()
+                    val cpu = if (wantCpu) Cpu.maxMhz() else null
+                    ui.post {
+                        lastPing = ms
+                        pingTv?.text = "$ms ms"
+                        ms.toIntOrNull()?.let { pingGraph?.push(it.toFloat()) }
+                        renderHud()
+                        val cv = cpuTv
+                        if (cv != null) {
+                            if (cpu != null) {
+                                cv.text = String.format(Locale.US, "CPU  %.2f GHz", cpu / 1000f)
+                                cv.visibility = View.VISIBLE
+                            } else {
+                                cv.visibility = View.GONE
+                            }
+                        }
                     }
+                } finally {
+                    pinging.set(false)
                 }
             }
         }

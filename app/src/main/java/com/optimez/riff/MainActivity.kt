@@ -111,6 +111,13 @@ class MainActivity : Activity() {
     private lateinit var gsAutoSw: Switch
     private lateinit var permNotif: TextView
     private lateinit var permBatt: TextView
+    private lateinit var permHead: View
+    private lateinit var permCard: View
+    private lateinit var obHead: View
+    private lateinit var obCard: View
+    private lateinit var obAllOk: TextView
+    private val permBoxes = HashMap<String, View>()
+    private val obBoxes = HashMap<String, View>()
     private var obSkipped = false
     private var bannerKey = ""
 
@@ -136,6 +143,13 @@ class MainActivity : Activity() {
         override fun run() {
             refresh(); pingOnce()
             handler.postDelayed(this, 4000)
+        }
+    }
+
+    private val permTick = object : Runnable {
+        override fun run() {
+            refreshPerms()
+            handler.postDelayed(this, 2000)
         }
     }
 
@@ -508,14 +522,15 @@ class MainActivity : Activity() {
         body.addView(main, lp(-1, -2))
 
         // ----- Izin -----
-        body.addView(sectionHead("IZIN YANG DIBUTUHKAN"))
+        permHead = sectionHead("IZIN YANG DIBUTUHKAN")
+        body.addView(permHead)
         val pc = card()
         permOverlay = tv("", 11f, DIM, mono = true)
         permUsage = tv("", 11f, DIM, mono = true)
         permShizuku = tv("", 11f, DIM, mono = true)
         permNotif = tv("", 11f, DIM, mono = true)
         permBatt = tv("", 11f, DIM, mono = true)
-        fun permRow(name: String, status: TextView, action: String?, click: () -> Unit): LinearLayout {
+        fun permRow(key: String, name: String, status: TextView, action: String?, click: () -> Unit): LinearLayout {
             val r = LinearLayout(this)
             r.orientation = LinearLayout.HORIZONTAL
             r.gravity = Gravity.CENTER_VERTICAL
@@ -526,21 +541,22 @@ class MainActivity : Activity() {
             col.addView(status)
             r.addView(col, lp(0, -2, 1f))
             if (action != null) r.addView(btn(action, true) { click() }, lp(dp(96), dp(36)))
-            return r
+            val box = LinearLayout(this)
+            box.orientation = LinearLayout.VERTICAL
+            box.addView(r)
+            box.addView(divider(), lp(-1, dp(1)))
+            permBoxes[key] = box
+            return box
         }
-        pc.addView(permRow("Tampil di atas app lain", permOverlay, "IZINKAN") {
+        pc.addView(permRow("overlay", "Tampil di atas app lain", permOverlay, "IZINKAN") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         })
-        pc.addView(divider(), lp(-1, dp(1)))
-        pc.addView(permRow("Deteksi game (Akses penggunaan)", permUsage, "IZINKAN") { grantUsage() })
-        pc.addView(divider(), lp(-1, dp(1)))
-        pc.addView(divider(), lp(-1, dp(1)))
-        pc.addView(permRow("Notifikasi", permNotif, "IZINKAN") { askNotif() })
-        pc.addView(divider(), lp(-1, dp(1)))
-        pc.addView(permRow("Tanpa batasan baterai", permBatt, "ATUR") { askBattery() })
-        pc.addView(divider(), lp(-1, dp(1)))
-        pc.addView(permRow("Shizuku", permShizuku, null) {})
+        pc.addView(permRow("usage", "Deteksi game (Akses penggunaan)", permUsage, "IZINKAN") { grantUsage() })
+        pc.addView(permRow("notif", "Notifikasi", permNotif, "IZINKAN") { askNotif() })
+        pc.addView(permRow("batt", "Tanpa batasan baterai", permBatt, "ATUR") { askBattery() })
+        pc.addView(permRow("shizuku", "Shizuku", permShizuku, null) {})
         body.addView(pc, lp(-1, -2))
+        permCard = pc
 
         // ----- Opsi -----
         body.addView(sectionHead("OPSI SAAT BERMAIN"))
@@ -679,8 +695,16 @@ class MainActivity : Activity() {
         val sh = Sh.ready()
         permShizuku.text = if (sh) "● SIAP" else if (Sh.on()) "○ IZIN BELUM DIBERIKAN" else "○ TIDAK BERJALAN"
         permShizuku.setTextColor(if (sh) GREEN else AMBER)
-        stRow(permNotif, GS.notifOk(this), "AKTIF", "BELUM")
-        stRow(permBatt, GS.batteryOk(this), "TANPA BATASAN", "BELUM (disarankan)")
+        val nt = GS.notifOk(this)
+        val bt = GS.batteryOk(this)
+        stRow(permNotif, nt, "AKTIF", "BELUM")
+        stRow(permBatt, bt, "TANPA BATASAN", "BELUM (disarankan)")
+        // Izin yang sudah diberikan disembunyikan; muncul lagi otomatis bila dicabut.
+        val okMap = mapOf("overlay" to ov, "usage" to us, "notif" to nt, "batt" to bt, "shizuku" to sh)
+        okMap.forEach { (k, v) -> permBoxes[k]?.visibility = if (v) View.GONE else View.VISIBLE }
+        val all = okMap.values.all { it }
+        permHead.visibility = if (all) View.GONE else View.VISIBLE
+        permCard.visibility = if (all) View.GONE else View.VISIBLE
         updateGsUi()
     }
 
@@ -778,7 +802,12 @@ class MainActivity : Activity() {
         col.addView(st)
         r.addView(col, lp(0, -2, 1f))
         if (action != null) r.addView(btn(action, true) { click() }, lp(dp(88), dp(36)).apply { leftMargin = dp(8) })
-        return r
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.addView(r)
+        box.addView(divider(), lp(-1, dp(1)))
+        obBoxes[title] = box
+        return box
     }
 
     private fun buildOnboarding(): View {
@@ -808,7 +837,8 @@ class MainActivity : Activity() {
         ).forEach { feat.addView(tv("▸  $it", 12f, SOFT).apply { setPadding(0, dp(3), 0, dp(3)) }) }
         body.addView(feat, lp(-1, -2))
 
-        body.addView(sectionHead("IZIN YANG DIPERLUKAN"))
+        obHead = sectionHead("IZIN YANG DIPERLUKAN")
+        body.addView(obHead)
         obOverlaySt = tv("", 11f, DIM, mono = true)
         obUsageSt = tv("", 11f, DIM, mono = true)
         obNotifSt = tv("", 11f, DIM, mono = true)
@@ -820,19 +850,18 @@ class MainActivity : Activity() {
                 startActivity(GS.fixIntent(this, "overlay"))
             }
         )
-        pc.addView(divider(), lp(-1, dp(1)))
         pc.addView(
             obRow("Akses penggunaan", "WAJIB*", "Agar aplikasi tahu game mana yang sedang dibuka. (*atau Shizuku aktif)", obUsageSt, "IZINKAN") {
                 grantUsage()
             }
         )
-        pc.addView(divider(), lp(-1, dp(1)))
         pc.addView(obRow("Notifikasi", "DISARANKAN", "Menampilkan status dan peringatan bila izin dicabut.", obNotifSt, "IZINKAN") { askNotif() })
-        pc.addView(divider(), lp(-1, dp(1)))
         pc.addView(obRow("Tanpa batasan baterai", "DISARANKAN", "Mencegah sistem menghentikan Game Space di latar.", obBattSt, "ATUR") { askBattery() })
-        pc.addView(divider(), lp(-1, dp(1)))
         pc.addView(obRow("Shizuku", "OPSIONAL", "Untuk boost RAM, rekam layar, mode performa, dan kontrol sistem.", obShSt, "BUKA") { openShizuku() })
         body.addView(pc, lp(-1, -2))
+        obCard = pc
+        obAllOk = tv("✓ Semua izin sudah diizinkan.", 12f, GREEN, bold = true).apply { setPadding(dp(4), dp(4), 0, 0); visibility = View.GONE }
+        body.addView(obAllOk)
 
         obFinish = btn("SELESAI & AKTIFKAN", true) { finishSetup() }
         body.addView(obFinish, lp(-1, dp(50)).apply { topMargin = dp(22) })
@@ -978,6 +1007,17 @@ class MainActivity : Activity() {
             stRow(obBattSt, GS.batteryOk(this), "TANPA BATASAN", "BELUM")
             stRow(obShSt, sh, "SIAP", if (Sh.on()) "IZIN BELUM DIBERIKAN" else "TIDAK BERJALAN")
             obFinish.alpha = if (ov && (us || sh)) 1f else 0.4f
+            val nt = GS.notifOk(this)
+            val bt = GS.batteryOk(this)
+            val okMap = mapOf(
+                "Tampil di atas app lain" to ov, "Akses penggunaan" to us,
+                "Notifikasi" to nt, "Tanpa batasan baterai" to bt, "Shizuku" to sh
+            )
+            okMap.forEach { (k, v) -> obBoxes[k]?.visibility = if (v) View.GONE else View.VISIBLE }
+            val all = okMap.values.all { it }
+            obHead.visibility = if (all) View.GONE else View.VISIBLE
+            obCard.visibility = if (all) View.GONE else View.VISIBLE
+            obAllOk.visibility = if (all) View.VISIBLE else View.GONE
         }
     }
 
@@ -1034,7 +1074,7 @@ class MainActivity : Activity() {
 
         body.addView(sectionHead("TENTANG"))
         val about = card().apply { setPadding(dp(16), dp(15), dp(16), dp(15)) }
-        about.addView(tv("OPTIMEZ RIFFEX7  ·  V7.0", 12f, Color.WHITE, bold = true, mono = true))
+        about.addView(tv("OPTIMEZ RIFFEX7  ·  V7.1", 12f, Color.WHITE, bold = true, mono = true))
         about.addView(tv("Game Space independen dengan kontrol game, optimasi, HUD, dan alat sistem.", 11f, DIM).apply {
             setPadding(0, dp(7), 0, 0)
         })
@@ -1100,12 +1140,16 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         handler.post(tick)
+        handler.post(permTick)
         renderHist()
-        refreshPerms()
         if (GS.setupDone(this) && GS.enabled(this)) GS.ensure(this)
     }
 
-    override fun onPause() { handler.removeCallbacks(tick); super.onPause() }
+    override fun onPause() {
+        handler.removeCallbacks(tick)
+        handler.removeCallbacks(permTick)
+        super.onPause()
+    }
 
     override fun onDestroy() {
         Shizuku.removeRequestPermissionResultListener(permListener)
@@ -1155,7 +1199,6 @@ class MainActivity : Activity() {
         gHudSw.isChecked = Store.bool(this, "g_hud")
         gCrossSw.isChecked = Store.bool(this, "cross")
         gsAutoSw.isChecked = GS.enabled(this)
-        refreshPerms()
     }
 
     private fun renderHist() {

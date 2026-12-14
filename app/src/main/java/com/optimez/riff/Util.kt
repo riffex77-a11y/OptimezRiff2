@@ -346,6 +346,9 @@ object Games {
 class FgTracker(private val c: Context) {
     private var last: String? = null
     private var lastQuery = 0L
+    private var lastFgT = 0L
+    private var lastBgT = 0L
+    private var lastBgPkg: String? = null
 
     /** Returns the most recently resumed package. Must be called off the main thread. */
     @Suppress("DEPRECATION")
@@ -371,17 +374,28 @@ class FgTracker(private val c: Context) {
                     } else {
                         event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
                     }
+                    if (event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND && event.timeStamp >= lastBgT) {
+                        lastBgT = event.timeStamp
+                        lastBgPkg = event.packageName
+                    }
                     if (isForeground && event.timeStamp >= newestTime) {
                         newestTime = event.timeStamp
                         newestPackage = event.packageName
                     }
                 }
-                if (!newestPackage.isNullOrBlank()) last = newestPackage
+                if (!newestPackage.isNullOrBlank()) {
+                    last = newestPackage
+                    if (newestTime > lastFgT) lastFgT = newestTime
+                }
                 lastQuery = now
             } catch (_: Throwable) {
                 // Continue to the Shizuku fallback below instead of returning a stale/null value.
             }
-            if (!last.isNullOrBlank()) return last
+            if (!last.isNullOrBlank()) {
+                // App terakhir sudah ke latar dan tidak ada yang menggantikan (mis. layar mati) -> "" (tidak ada).
+                if (lastBgPkg == last && lastBgT > lastFgT) return ""
+                return last
+            }
         }
 
         // Fallback for devices where UsageEvents is unavailable or returns no events.
