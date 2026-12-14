@@ -149,11 +149,9 @@ class MainActivity : Activity() {
     private lateinit var player: PlayerPage
     private lateinit var singularity: SingularityPage
     private lateinit var gamingTools: GameToolsPage
-    private lateinit var performancePage: PerformancePage
-    private lateinit var networkPage: NetworkPage
     private val gpViews = ArrayList<TextView>()
     private lateinit var gpDescTv: TextView
-    private val settingsIdx = 7
+    private val settingsIdx = 5
 
     // v6 personalization
     private lateinit var accentInfo: TextView
@@ -236,10 +234,21 @@ class MainActivity : Activity() {
 
     private fun card() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(if (amoled) CARD else Color.parseColor("#1C1F24"), CARD)).apply {
-            cornerRadius = dp(18).toFloat()
-            setStroke(dp(1), LINE)
+        background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                if (amoled) Color.parseColor("#151923") else Color.parseColor("#252B36"),
+                CARD,
+                if (amoled) Color.parseColor("#090C13") else Color.parseColor("#101722")
+            )).apply {
+            cornerRadius = dp(20).toFloat()
+            setStroke(dp(1), Pal.mix(LINE, RED, 0.20f))
+        }
+        elevation = dp(5).toFloat()
+        clipToOutline = true
+        if (Build.VERSION.SDK_INT >= 23) {
+            foreground = android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf(Pal.alpha(RED, 28)), null, null
+            )
         }
     }
 
@@ -286,8 +295,14 @@ class MainActivity : Activity() {
         text = t; textSize = 12f; letterSpacing = 0.1f; gravity = Gravity.CENTER
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(Color.WHITE)
-        background = if (filled) rr(RED, 0, 14) else rr(TILE, LINE, 14)
-        setOnClickListener { fx(it); click() }
+        background = if (filled) GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Pal.mix(RED, Color.WHITE, 0.16f), RED, Pal.mix(RED, Color.BLACK, 0.24f))).apply {
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), Pal.alpha(Color.WHITE, 42))
+        } else rr(TILE, LINE, 14)
+        elevation = if (filled) dp(4).toFloat() else dp(1).toFloat()
+        isAllCaps = false
+        setOnClickListener { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); fx(it); click() }
     }
 
     private fun styledSwitch() = Switch(this).apply {
@@ -367,7 +382,11 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(if (amoled) BG else Color.parseColor("#15171B"), BG))
+                intArrayOf(
+                if (amoled) BG else Color.parseColor("#171018"),
+                if (amoled) Color.parseColor("#08090D") else Color.parseColor("#10141D"),
+                BG
+            ))
             fitsSystemWindows = true
         }
 
@@ -382,9 +401,11 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), 0, 0, 0)
         }
-        tcol.addView(tv("RIFFEX7", 16f, Color.WHITE, bold = true, spacing = 0.14f))
-        tcol.addView(tv("OPTIMEZ BY RIFF", 9f, RED, bold = true, spacing = 0.2f))
+        tcol.addView(tv("OPT IMEZ  //  RIFF", 15f, Color.WHITE, bold = true, spacing = 0.12f))
+        tcol.addView(tv("ROG EXTREME  •  GAME SPACE", 9f, RED, bold = true, spacing = 0.20f))
         top.addView(tcol, lp(0, -2, 1f))
+        top.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(Pal.alpha(RED, 20), Color.TRANSPARENT)).apply { cornerRadius = dp(16).toFloat() }
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -417,13 +438,9 @@ class MainActivity : Activity() {
         pages.add(buildGamePage())
         monitor = MonitorPage(this, RED)
         pages.add(monitor.view)
-        // V18 ROG overhaul: Performance Engine dan Network Center menjadi halaman inti.
-        performancePage = PerformancePage(this, RED) { applyProfile(it) }
-        pages.add(performancePage.view)
-        networkPage = NetworkPage(this, RED)
-        pages.add(networkPage.view)
         player = PlayerPage(this, RED)
         pages.add(player.view)
+        // V17: navigasi dipusatkan pada Game Space dengan Toolbox terintegrasi.
         gamingTools = GameToolsPage(this, RED)
         pages.add(gamingTools.view)
         singularity = SingularityPage(this, RED)
@@ -438,7 +455,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(BG)
         }
-        val navs = listOf("▣" to "SPACE", "↗" to "MON", "ϟ" to "PERF", "⌁" to "NET", "★" to "SESI", "⚒" to "TOOLS", "✧" to "DEVICE", "⚙" to "SET")
+        val navs = listOf("▣" to "SPACE", "↗" to "MONITOR", "★" to "SESI", "⌁" to "TOOLS", "✧" to "DEVICE", "⚙" to "SETELAN")
         navs.forEachIndexed { i, n ->
             val col = LinearLayout(this)
             col.orientation = LinearLayout.VERTICAL
@@ -450,7 +467,8 @@ class MainActivity : Activity() {
             col.addView(ind, lp(dp(28), dp(3)))
             col.addView(ic, lp(-1, -2))
             col.addView(t, lp(-1, -2))
-            col.setOnClickListener { selectTab(i) }
+            col.background = rr(Color.TRANSPARENT, 0, 12)
+            col.setOnClickListener { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); selectTab(i) }
             bar.addView(col, lp(0, -2, 1f))
             tabIcons.add(ic); tabLabels.add(t); tabBars.add(ind)
         }
@@ -490,12 +508,15 @@ class MainActivity : Activity() {
         }
         tabLabels.forEachIndexed { k, t -> t.setTextColor(if (k == i) Color.WHITE else DIM) }
         tabIcons.forEachIndexed { k, t -> t.setTextColor(if (k == i) RED else DIM) }
-        tabBars.forEachIndexed { k, b -> b.background = if (k == i) rr(RED, 0, 2) else null }
+        tabBars.forEachIndexed { k, b ->
+            b.background = if (k == i) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Pal.mix(RED, Color.WHITE, 0.25f), RED)).apply { cornerRadius = dp(3).toFloat() } else null
+            b.elevation = if (k == i) dp(6).toFloat() else 0f
+        }
         if (i == 0) refreshPerms()
         if (::monitor.isInitialized) { if (i == 1) monitor.start() else monitor.stop() }
-        if (i == 2 && ::performancePage.isInitialized) performancePage.refresh()
-        if (i == 4 && ::player.isInitialized) player.refresh()
-        if (::singularity.isInitialized) { if (i == 6) singularity.start() else singularity.stop() }
+        if (i == 2 && ::player.isInitialized) player.refresh()
+        if (::singularity.isInitialized) { if (i == 4) singularity.start() else singularity.stop() }
         if (i == settingsIdx && ::motionSw.isInitialized) motionSw.isChecked = Store.bool(this, "motion", true)
     }
 
@@ -659,7 +680,6 @@ class MainActivity : Activity() {
     }
 
     private fun applyProfile(i: Int) {
-        Store.setInt(this, "v18_engine_mode", when (i) { 3 -> 0; 1 -> 1; else -> 2 })
         Store.setInt(this, "prof", i)
         Store.setInt(this, "mode", profMode[i])
         Store.setInt(this, "hz", profHz[i])
@@ -950,11 +970,11 @@ class MainActivity : Activity() {
 
     private fun heroBg(): Drawable {
         val base = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(Color.parseColor("#1A2940"), Color.parseColor("#101827"))
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(Color.parseColor("#3A111B"), Color.parseColor("#171522"), Color.parseColor("#090D17"))
         ).apply {
             cornerRadius = dp(24).toFloat()
-            setStroke(dp(1), LINE)
+            setStroke(dp(1), Pal.mix(RED, Color.WHITE, 0.22f))
         }
         val glow = GradientDrawable().apply {
             gradientType = GradientDrawable.RADIAL_GRADIENT
@@ -1681,7 +1701,7 @@ class MainActivity : Activity() {
         5 -> Color.parseColor("#2FC7E6")
         6 -> Color.parseColor("#F25C9B")
         7 -> Color.parseColor("#E8C547")
-        else -> Color.parseColor("#FF2438")
+        else -> Color.parseColor("#FF365D")
     }
 
     // Laporan diagnostik hanya memuat spesifikasi umum dan status fitur; tidak mengumpulkan data pribadi.
@@ -1826,7 +1846,7 @@ class MainActivity : Activity() {
 
         body.addView(sectionHead("TENTANG"))
         val about = card().apply { setPadding(dp(16), dp(15), dp(16), dp(15)) }
-        about.addView(tv("OPTIMEZ RIFF  ·  V18.0 ROG GAMING ECOSYSTEM", 12f, Color.WHITE, bold = true, mono = true))
+        about.addView(tv("OPTIMEZ RIFF  ·  V18.0 ROG EXTREME", 12f, Color.WHITE, bold = true, mono = true))
         about.addView(tv("ROG-inspired gaming hub dengan profil per game, floating control center, monitor, dan gaming toolbox.", 11f, DIM).apply {
             setPadding(0, dp(7), 0, 0)
         })
@@ -1851,7 +1871,7 @@ class MainActivity : Activity() {
         val orb = SnakeOrb(this, RED)
         col.addView(orb, lp(dp(230), dp(230)))
         col.addView(tv("RIFFEX7", 28f, Color.WHITE, bold = true, spacing = 0.3f).apply { gravity = Gravity.CENTER })
-        col.addView(tv("ROG GAMING ECOSYSTEM  ·  V18", 11f, RED, bold = true, mono = true, spacing = 0.3f).apply {
+        col.addView(tv("ROG EXTREME  ·  V18", 11f, RED, bold = true, mono = true, spacing = 0.3f).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
         })
@@ -1886,7 +1906,7 @@ class MainActivity : Activity() {
         handler.post(permTick)
         if (curTab == 0) { handler.removeCallbacks(homeTick); handler.post(homeTick) }
         if (curTab == 1 && ::monitor.isInitialized) monitor.start()
-        if (curTab == 6 && ::singularity.isInitialized) singularity.start()
+        if (curTab == 4 && ::singularity.isInitialized) singularity.start()
         renderHist()
         if (GS.setupDone(this) && GS.enabled(this)) GS.ensure(this)
     }

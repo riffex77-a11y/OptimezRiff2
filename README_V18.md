@@ -1,26 +1,25 @@
-# Optimez Riff V18.0 — ROG Gaming Ecosystem
+# Optimez Riff 18.0 — ROG EXTREME
 
-V18 is a full ROG-inspired interface and feature expansion built on V17.
+V18 is a visual and experience overhaul focused on a more dimensional, premium ROG-inspired gaming interface while retaining the existing Game Space engine and user data.
 
-## Main changes
-- Black / deep-red ROG-inspired shared palette.
-- Eight navigation destinations: SPACE, MON, PERF, NET, SESI, TOOLS, DEVICE, SET.
-- Performance Engine with X-TREME, BALANCED, ENDURANCE, and COOLING selections, wired to the existing permission-aware performance profiles.
-- Game DNA summary based on locally stored playtime and session history.
-- Network Center with five TCP connection measurements, median, failed attempts, and observed range.
-- Preserves existing Game Space library, search/favorites, per-game profiles, floating overlay, monitor, sessions, toolbox, device intelligence, Shizuku integration, settings, and backup/restore.
+## V18 highlights
+- Reworked global surfaces with layered diagonal gradients, stronger depth, refined borders, elevation and touch feedback.
+- Updated top identity and ROG EXTREME visual language, including the splash screen and Game Space hero panel.
+- Improved navigation feedback with tactile response and a brighter active-state indicator.
+- Preserved the six core areas: SPACE, MONITOR, SESI, TOOLS, DEVICE and SETELAN.
+- Preserved game library, per-game profiles, optimization flow, monitoring, session history, device intelligence, Game Space service, backup/restore and user preferences.
+- Version 18.0 / versionCode 24. Existing application ID and stored preference keys remain unchanged.
 
-## Accuracy and safety
-- COOLING selects a conservative existing profile; it does not physically cool the device or bypass thermal management.
-- Network measurements are TCP connection times to 1.1.1.1:53, not ICMP or game-server ping.
-- System refresh/touch changes remain subject to Android permissions and device support.
-- No overclocking, thermal protection bypass, or fabricated FPS metrics.
+## Performance and safety
+- UI effects use native Android drawing, gradients, elevation and ripple feedback; no heavy 3D engine or external runtime was added.
+- No fake FPS/temperature metrics, overclocking, thermal bypass, or unsafe system modifications were introduced.
+- Existing monitoring and Shizuku permission requirements remain unchanged.
 
 ## Compatibility
 - Application ID: `com.optimez.riff`
 - minSdk 24, compileSdk 34, targetSdk 34
-- Version 18.0 / versionCode 24
 - JDK 17 / Android Gradle Plugin 8.5.2 / Kotlin 1.9.24
 
-## Build
-Open in Android Studio and run `assembleDebug`. APK build and physical-device testing have not been completed in this environment because Android SDK and Gradle are unavailable.
+## Validation
+- Source and metadata updated. ZIP integrity and XML/source-level checks are performed for this delivery.
+- An Android APK build and real-device visual/performance tests require Android Studio/Android SDK and must be completed before public release.
