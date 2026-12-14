@@ -107,13 +107,14 @@ object Junk {
     fun cleanOwn(c: Context): Long = clearDir(c.cacheDir) + clearDir(c.externalCacheDir)
 }
 
-// Satu tombol: Junk Cleaner, Log Buffer 64 KB, Animation Scale OFF, optimasi background.
+// Satu tombol: Junk Cleaner, Log Buffer 64 KB, Animation Scale OFF, optimasi background, Game Mode.
 // Setiap langkah benar-benar dijalankan dan hasilnya diperiksa; progres naik saat langkah selesai.
 object Optimizer {
     const val J = 0   // Junk Cleaner
     const val L = 1   // Log Buffer 64 KB
     const val A = 2   // Animation Scale OFF
     const val B = 3   // Optimasi background
+    const val G = 4   // Game Mode Performance (game terpilih)
 
     enum class St { WAIT, RUN, OK, PART, SKIP, FAIL }
 
@@ -217,7 +218,8 @@ object Optimizer {
             val after: Junk.Size? = if (scan != null) {
                 try { Junk.measure(app) } catch (e: Throwable) { null }
             } else null
-            freed = if (scan != null && after != null) maxOf(0L, scan.bytes - after.bytes) else own
+            // diskstats bisa memakai data lama; ambil yang terbesar dari selisih ukur dan cache app ini yang pasti terhapus
+            freed = if (scan != null && after != null) maxOf(own, scan.bytes - after.bytes) else own
             val d = if (freed > 0L) Fmt.bytes(freed) + " dibersihkan" else "Sudah bersih"
             when {
                 sh && trimmed -> mark(J, St.OK, d)
@@ -293,7 +295,21 @@ object Optimizer {
         } catch (e: Throwable) {
             mark(B, St.FAIL, "Gagal: " + (e.message ?: "error").take(40))
         }
-        onProgress(0.94f, "Optimasi background selesai")
+        onProgress(0.84f, "Optimasi background selesai")
+
+        // 6. Game Mode Performance untuk game terpilih (Android 12+, butuh Shizuku)
+        try {
+            onStep(G, St.RUN, "Mengatur game mode...")
+            onProgress(0.88f, "Game Mode: performa")
+            if (keep == null) mark(G, St.SKIP, "Pilih game dulu")
+            else if (!sh) mark(G, St.SKIP, "Butuh Shizuku")
+            else if (Build.VERSION.SDK_INT < 31) mark(G, St.SKIP, "Butuh Android 12+")
+            else if (Act.gameMode(keep)) mark(G, St.OK, "Mode performa untuk game terpilih")
+            else mark(G, St.FAIL, "Ditolak sistem")
+        } catch (e: Throwable) {
+            mark(G, St.FAIL, "Gagal: " + (e.message ?: "error").take(40))
+        }
+        onProgress(0.94f, "Game Mode selesai")
 
         val ramAfter = Act.freeMb(app)
         onProgress(1f, "Selesai")

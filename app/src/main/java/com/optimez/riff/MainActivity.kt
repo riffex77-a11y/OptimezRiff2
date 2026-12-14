@@ -958,7 +958,8 @@ class MainActivity : Activity() {
             Triple(Ico.TRASH, "Junk Cleaner", "Bersihkan cache & file sampah"),
             Triple(Ico.LOG, "Log Buffer 64 KB", "Kecilkan buffer log sistem"),
             Triple(Ico.ANIM, "Animation Scale OFF", "Matikan animasi sistem (0x)"),
-            Triple(Ico.LAYERS, "Optimasi Background", "Hentikan proses latar berlebih")
+            Triple(Ico.LAYERS, "Optimasi Background", "Hentikan proses latar berlebih"),
+            Triple(Ico.BOLT, "Game Mode Performance", "Prioritaskan performa game terpilih")
         ).forEach { t ->
             c.addView(divider(), lp(-1, dp(1)))
             val r = FeatureRow(this, t.first, t.second, t.third, RED)
@@ -1025,7 +1026,7 @@ class MainActivity : Activity() {
         if (s.junkFreed > 0L) parts.add("Sampah " + Fmt.bytes(s.junkFreed))
         parts.add(if (d > 0) "RAM +$d MB" else "RAM sudah optimal")
         if (s.killed > 0) parts.add("${s.killed} app dihentikan")
-        parts.add("${s.ok}/4 fitur penuh")
+        parts.add("${s.ok}/5 fitur penuh")
         val line = parts.joinToString("  ·  ")
         optStatus.text = line
         val stamp = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date())
