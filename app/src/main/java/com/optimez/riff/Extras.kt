@@ -56,6 +56,7 @@ object Fps {
         return best
     }
 
+    @Synchronized
     fun read(pkg: String): Int? {
         if (!Sh.ready()) return null
         val now = System.currentTimeMillis()
