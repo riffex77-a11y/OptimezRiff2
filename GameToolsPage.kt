@@ -100,7 +100,7 @@ class GameToolsPage(private val context: Context, private val accent: Int) {
             setText("15"); inputType = android.text.InputType.TYPE_CLASS_NUMBER
             textSize = 15f; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); hint = "Menit"
             background = Ui.rr(context, Color.rgb(35, 40, 49), Color.rgb(65, 72, 84), 10)
-            setPadding(dp(12), 0, dp(12), 0); isSingleLine = true
+            setPadding(dp(12), 0, dp(12), 0); setSingleLine(true)
         }
         tr.addView(timerInput, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(8) })
         timerButton = action("MULAI TIMER", true) { startTimer() }
