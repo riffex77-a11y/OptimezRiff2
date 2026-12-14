@@ -1,616 +1,650 @@
 package com.optimez.riff
 
-import android.annotation.SuppressLint
+import android.Manifest
 import android.content.Context
-import android.graphics.Canvas
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.Typeface
-import android.media.AudioManager
-import android.media.ToneGenerator
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.Vibrator
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
-import java.net.InetSocketAddress
-import java.net.Socket
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
-import kotlin.concurrent.thread
-import kotlin.math.abs
+import kotlin.random.Random
 
 /**
- * ROG ARMORY TOOLBOX V18:
- * 1. Crosshair Studio (5 gaya, 5 warna, 3 ukuran, live preview & sinkron ke overlay)
- * 2. Reflex & Touch Rate Lab (tes reaksi milidetik + pad multi-touch & input Hz nyata)
- * 3. Network Stability & Jitter Lab (8x TCP probe ke Cloudflare/Google/Quad9)
- * 4. Overlay & HUD Customizer (posisi handle bawah/sisi + elemen HUD)
- * 5. Session Stopwatch + Lap Split + Countdown Break Reminder (preset + getar/nada)
- * 6. Catatan Gaming Lokal
+ * Gaming Toolbox V18.
+ * Semua alat bekerja lokal: stopwatch + lap, target main harian, countdown dengan notifikasi sistem,
+ * checklist pra-main, pemilih game/koin/dadu, kalkulator frame-time, perencana baterai, dan catatan.
  */
 class GameToolsPage(private val context: Context, private val accent: Int) {
+    private companion object {
+        const val KEY_NOTES = "gaming_notes"
+        const val KEY_CHECK = "tool_check"
+        const val KEY_DAILY = "tool_daily"
+        const val KEY_GOAL = "tool_daily_goal"
+        const val CHECK_COUNT = 6
+    }
+
     private val handler = Handler(Looper.getMainLooper())
+
+    // stopwatch
     private var watchRunning = false
     private var watchBase = 0L
     private var watchAccum = 0L
-    private val laps = ArrayList<String>()
+    private val laps = ArrayList<Long>()
 
-    private var timerRunning = false
+    // countdown (waktu dinding, agar bertahan saat aplikasi dibuka ulang)
     private var timerEnd = 0L
-    private var timerRemaining = 0L
+
+    // checklist
+    private val checked = HashSet<Int>()
+    private val checkRows = ArrayList<TextView>()
+    private val checkTexts = listOf(
+        "Baterai di atas 30% atau charger terpasang",
+        "Mode Jangan Ganggu aktif",
+        "Aplikasi berat di latar sudah ditutup",
+        "Koneksi Wi-Fi/data stabil",
+        "Suhu perangkat normal (tidak panas)",
+        "Layar dan jari bersih, posisi nyaman"
+    )
+
+    private var pickedPkg: String? = null
 
     private lateinit var watchValue: TextView
-    private lateinit var lapListTv: TextView
+    private lateinit var watchButton: TextView
+    private lateinit var lapView: TextView
     private lateinit var timerValue: TextView
     private lateinit var timerInput: EditText
-    private lateinit var watchButton: TextView
     private lateinit var timerButton: TextView
-    private lateinit var noteInput: EditText
     private lateinit var timerState: TextView
-
-    // Crosshair studio
-    private lateinit var crossPreview: Cross
-    private val crossStyleBtns = ArrayList<TextView>()
-    private val crossColorBtns = ArrayList<View>()
-    private val crossSizeBtns = ArrayList<TextView>()
-
-    // Reflex lab
-    private var reactState = 0 // 0 idle, 1 waiting, 2 go!
-    private var reactGoNs = 0L
-    private var reactBest = Long.MAX_VALUE
-    private val reactHistory = ArrayList<Long>()
-    private lateinit var reactPad: TextView
-    private lateinit var reactStatsTv: TextView
-    private val reactGoTask = Runnable {
-        reactState = 2
-        reactGoNs = System.nanoTime()
-        reactPad.text = "TAP SEKARANG!"
-        reactPad.background = Ui.chamfer(context, Pal.alpha(Pal.GREEN, 160), Pal.GREEN, 12)
-    }
-
-    // Network lab
-    private var netHost = "1.1.1.1"
-    private var netTesting = false
-    private lateinit var netResultTv: TextView
-    private val netHostBtns = ArrayList<TextView>()
-
+    private lateinit var goalInput: EditText
+    private lateinit var dailyText: TextView
+    private lateinit var dailyStatus: TextView
+    private lateinit var dailyFill: View
+    private lateinit var dailyRest: View
+    private lateinit var dailyHistory: TextView
+    private lateinit var checkSummary: TextView
+    private lateinit var pickResult: TextView
+    private lateinit var pickPlay: TextView
+    private lateinit var fpsInput: EditText
+    private lateinit var fpsResult: TextView
+    private lateinit var batNow: EditText
+    private lateinit var batReserve: EditText
+    private lateinit var batDrain: EditText
+    private lateinit var batResult: TextView
+    private lateinit var noteInput: EditText
     val view: View
 
     private val tick = object : Runnable {
         override fun run() {
-            if (watchRunning) {
-                watchValue.text = format(SystemClock.elapsedRealtime() - watchBase + watchAccum)
+            if (watchRunning) watchValue.text = format(elapsed())
+            if (timerEnd > 0L) {
+                val rem = (timerEnd - System.currentTimeMillis()).coerceAtLeast(0L)
+                timerValue.text = format(rem, true)
+                if (rem == 0L) finishTimer()
             }
-            if (timerRunning) {
-                timerRemaining = (timerEnd - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-                timerValue.text = format(timerRemaining)
-                if (timerRemaining == 0L) {
-                    timerRunning = false
-                    timerState.text = "WAKTU HABIS • ISTIRAHAT SEJENAK"
-                    timerButton.text = "MULAI LAGI"
-                    notifyTimerDone()
-                }
-            }
-            if (watchRunning || timerRunning) handler.postDelayed(this, 200L)
+            if (watchRunning || timerEnd > 0L) handler.postDelayed(this, 250L)
         }
     }
 
     init { view = build() }
 
-    private fun dp(v: Int) = (v * context.resources.displayMetrics.density).toInt()
-    private fun text(s: String, size: Float, color: Int, bold: Boolean = false, mono: Boolean = false) = TextView(context).apply {
-        text = s; textSize = size; setTextColor(color)
-        if (bold) typeface = android.graphics.Typeface.DEFAULT_BOLD
-        if (mono) typeface = android.graphics.Typeface.MONOSPACE
-    }
+    // ---------- helper tampilan ----------
+    private fun dp(v: Int) = Ui.dp(context, v)
+    private fun toast(s: String) = Toast.makeText(context, s, Toast.LENGTH_SHORT).show()
 
-    private fun card(tilt: Boolean = false): LinearLayout {
-        val c = Ui.card(context, accent, tilt = tilt)
-        val inner = Ui.vbox(context, 15, 14, 15, 14)
-        c.addView(inner)
-        return inner
-    }
+    private fun label(s: String) = Ui.tv(context, s, 10f, Pal.DIM, bold = true, mono = true, spacing = 0.12f)
+    private fun note(s: String) = Ui.tv(context, s, 10f, Pal.DIM).apply { setPadding(0, dp(5), 0, dp(8)) }
 
-    private fun wrapCard(inner: LinearLayout, tilt: Boolean = false): Rog3DCard {
-        val c = Ui.card(context, accent, tilt = tilt)
-        c.addView(inner)
+    private fun card(title: String, sub: String?): LinearLayout {
+        val c = Ui.card(context)
+        c.setPadding(dp(16), dp(15), dp(16), dp(15))
+        c.addView(label(title))
+        if (sub != null) c.addView(note(sub))
         return c
     }
 
-    private fun action(label: String, primary: Boolean, click: () -> Unit) = TextView(context).apply {
-        text = label; gravity = Gravity.CENTER; textSize = 10.5f
-        typeface = android.graphics.Typeface.DEFAULT_BOLD; letterSpacing = 0.08f
-        setTextColor(Color.WHITE)
-        background = Ui.chamfer(context, if (primary) accent else Pal.TILE, if (primary) accent else Pal.LINE, 10)
-        setPadding(dp(10), dp(11), dp(10), dp(11))
-        isClickable = true; isFocusable = true; setOnClickListener { click() }
+    private fun LinearLayout.put(v: View, top: Int = 0) {
+        addView(v, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(top) })
     }
 
-    private fun format(ms: Long): String {
-        val total = (ms / 1000L).coerceAtLeast(0L)
+    private fun action(caption: String, primary: Boolean, click: () -> Unit): TextView = TextView(context).apply {
+        text = caption
+        gravity = Gravity.CENTER
+        textSize = 11f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.WHITE)
+        background = Ui.rr(context, if (primary) accent else Pal.TILE, if (primary) accent else Pal.LINE, 12)
+        setPadding(dp(8), dp(12), dp(8), dp(12))
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { click() }
+    }
+
+    private fun input(hintText: String, def: String, decimal: Boolean = false): EditText = EditText(context).apply {
+        setText(def)
+        hint = hintText
+        inputType = if (decimal) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL else InputType.TYPE_CLASS_NUMBER
+        textSize = 15f
+        setTextColor(Color.WHITE)
+        setHintTextColor(Pal.DIM)
+        background = Ui.rr(context, Pal.TILE, Pal.LINE, 10)
+        setPadding(dp(12), 0, dp(12), 0)
+        setSingleLine(true)
+    }
+
+    private fun hrow(vararg items: View): LinearLayout = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        items.forEachIndexed { i, v ->
+            addView(v, LinearLayout.LayoutParams(0, dp(44), 1f).apply { if (i > 0) leftMargin = dp(8) })
+        }
+    }
+
+    private fun watcher(after: () -> Unit) = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
+        override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: Editable?) { after() }
+    }
+
+    private fun format(ms: Long, up: Boolean = false): String {
+        val sec = if (up) (ms + 999L) / 1000L else ms / 1000L
+        val total = sec.coerceAtLeast(0L)
         return String.format(Locale.US, "%02d:%02d:%02d", total / 3600L, (total / 60L) % 60L, total % 60L)
     }
 
-    @SuppressLint("ClickableViewAccessibility")
+    private fun fmtMin(m: Int): String {
+        val v = m.coerceAtLeast(0)
+        return if (v >= 60) "${v / 60}j ${v % 60}m" else "${v}m"
+    }
+
+    private fun num(e: EditText): Double? = e.text?.toString()?.trim()?.replace(',', '.')?.toDoubleOrNull()
+
+    // ---------- bangun halaman ----------
     private fun build(): View {
-        val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(10), dp(16), dp(28)) }
-        body.addView(text("ROG ARMORY TOOLBOX", 22f, Color.WHITE, true).apply { letterSpacing = 0.06f })
-        body.addView(text("Crosshair Studio, Reflex & Touch Lab, Network Lab, & Timer", 11.5f, Pal.DIM).apply { setPadding(0, dp(3), 0, dp(14)) })
+        val body = Ui.vbox(context, 16, 12, 16, 26)
+        body.addView(Ui.tv(context, "GAMING TOOLBOX", 23f, Color.WHITE, bold = true))
+        body.addView(Ui.tv(context, "Alat ringan untuk sesi bermain yang lebih terkontrol", 12f, Pal.SOFT).apply { setPadding(0, dp(4), 0, dp(16)) })
 
-        // ==================== 1. CROSSHAIR STUDIO ====================
-        val chCard = Ui.card(context, accent)
-        val chIn = Ui.vbox(context, 15, 14, 15, 14)
-        chIn.addView(text("CROSSHAIR STUDIO (SINKRON OVERLAY)", 10f, accent, true, mono = true))
-        chIn.addView(text("Atur gaya, warna, & ukuran bidikan untuk overlay in-game.", 10f, Pal.DIM).apply { setPadding(0, dp(3), 0, dp(10)) })
+        body.put(buildStopwatch(), 0)
+        body.put(buildDaily(), 12)
+        body.put(buildTimer(), 12)
+        body.put(buildChecklist(), 12)
+        body.put(buildPicker(), 12)
+        body.put(buildFrame(), 12)
+        body.put(buildBattery(), 12)
+        body.put(buildNotes(), 12)
+        body.put(Ui.tv(context,
+            "Semua data tersimpan lokal di perangkat. Notifikasi istirahat memakai alarm sistem; waktunya bisa bergeser beberapa menit saat penghemat daya aktif. Estimasi baterai bersifat kasar.",
+            10f, Pal.DIM).apply { setPadding(dp(4), 0, dp(4), 0) }, 12)
 
-        val previewBox = FrameLayout(context).apply {
-            background = Ui.chamfer(context, Color.parseColor("#05070C"), Pal.LINE, 12)
-        }
-        crossPreview = Cross(context).apply { loadFromStore(context) }
-        previewBox.addView(crossPreview, FrameLayout.LayoutParams(dp(86), dp(86), Gravity.CENTER))
-        chIn.addView(previewBox, LinearLayout.LayoutParams(-1, dp(102)).apply { bottomMargin = dp(10) })
-
-        chIn.addView(text("GAYA RETICLE", 9f, Pal.DIM, true, mono = true).apply { setPadding(0, 0, 0, dp(5)) })
-        val styleRow1 = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        val styleRow2 = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        Cross.STYLE_NAMES.forEachIndexed { idx, nm ->
-            val btn = text(nm, 9.5f, Pal.DIM, true, mono = true).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(4), dp(9), dp(4), dp(9))
-                setOnClickListener {
-                    Store.setInt(context, "cross_style", idx)
-                    syncCrossStudio()
-                }
-            }
-            crossStyleBtns.add(btn)
-            val lp = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
-            if (idx < 3) styleRow1.addView(btn, lp) else styleRow2.addView(btn, lp)
-        }
-        chIn.addView(styleRow1)
-        chIn.addView(styleRow2, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-
-        chIn.addView(text("WARNA & UKURAN", 9f, Pal.DIM, true, mono = true).apply { setPadding(0, 0, 0, dp(6)) })
-        val colorRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        Cross.COLORS.forEachIndexed { idx, col ->
-            val swatch = View(context).apply {
-                background = Ui.rr(context, col, Color.WHITE, 14)
-                setOnClickListener {
-                    Store.setInt(context, "cross_color", idx)
-                    syncCrossStudio()
-                }
-            }
-            crossColorBtns.add(swatch)
-            colorRow.addView(swatch, LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(8) })
-        }
-        val sizes = listOf("S", "M", "L")
-        sizes.forEachIndexed { idx, lbl ->
-            val sb = text(lbl, 10f, Pal.DIM, true, mono = true).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, dp(6), 0, dp(6))
-                setOnClickListener {
-                    Store.setInt(context, "cross_size", idx)
-                    syncCrossStudio()
-                }
-            }
-            crossSizeBtns.add(sb)
-            colorRow.addView(sb, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) })
-        }
-        chIn.addView(colorRow)
-        chCard.addView(chIn)
-        body.addView(chCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-        syncCrossStudio()
-
-        // ==================== 2. REFLEX & TOUCH RATE LAB ====================
-        val refCard = Ui.card(context, accent)
-        val refIn = Ui.vbox(context, 15, 14, 15, 14)
-        refIn.addView(text("REFLEX & TOUCH SENSOR LAB", 10f, accent, true, mono = true))
-        refIn.addView(text("Latih kecepatan refleks & cek sampling rate sentuhan layar (Hz).", 10f, Pal.DIM).apply { setPadding(0, dp(3), 0, dp(10)) })
-
-        reactPad = text("KETUK UNTUK TES REAKSI", 13f, Color.WHITE, true, mono = true).apply {
-            gravity = Gravity.CENTER
-            background = Ui.chamfer(context, Pal.TILE, Pal.LINE, 12)
-            setPadding(dp(12), dp(22), dp(12), dp(22))
-            setOnTouchListener { _, e ->
-                if (e.actionMasked == MotionEvent.ACTION_DOWN) onReactTap()
-                true
-            }
-        }
-        refIn.addView(reactPad, LinearLayout.LayoutParams(-1, -2))
-        reactStatsTv = text("Terbaik: --  ·  Rata-rata: --", 10f, Pal.SOFT, mono = true).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(10))
-        }
-        refIn.addView(reactStatsTv)
-
-        val touchPad = TouchTelemetryPad(context, accent)
-        refIn.addView(touchPad, LinearLayout.LayoutParams(-1, dp(115)))
-        refCard.addView(refIn)
-        body.addView(refCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-
-        // ==================== 3. NETWORK STABILITY LAB ====================
-        val netCard = Ui.card(context, accent)
-        val netIn = Ui.vbox(context, 15, 14, 15, 14)
-        netIn.addView(text("NETWORK PING & JITTER LAB", 10f, accent, true, mono = true))
-        netIn.addView(text("Uji stabilitas koneksi TCP (bukan ICMP/server game spesifik).", 10f, Pal.DIM).apply { setPadding(0, dp(3), 0, dp(8)) })
-        val hostRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        val hosts = listOf("1.1.1.1" to "CF 1.1.1.1", "8.8.8.8" to "Google DNS", "9.9.9.9" to "Quad9")
-        hosts.forEachIndexed { idx, (ip, lbl) ->
-            val hb = text(lbl, 9.5f, Pal.DIM, true, mono = true).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(4), dp(9), dp(4), dp(9))
-                setOnClickListener {
-                    netHost = ip
-                    syncNetHostBtns(hosts)
-                }
-            }
-            netHostBtns.add(hb)
-            hostRow.addView(hb, LinearLayout.LayoutParams(0, -2, 1f).apply { if (idx > 0) leftMargin = dp(6) })
-        }
-        syncNetHostBtns(hosts)
-        netIn.addView(hostRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        netResultTv = text("Jaringan: ${Net.summary(context)}\nKetuk UJI STABILITAS untuk 8x probe TCP.", 10.5f, Pal.SOFT, mono = true).apply {
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = Ui.chamfer(context, Color.parseColor("#070A10"), Pal.LINE, 8)
-        }
-        netIn.addView(netResultTv, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        netIn.addView(action("UJI STABILITAS (8x PROBE)", true) { runNetLab() }, LinearLayout.LayoutParams(-1, dp(42)))
-        netCard.addView(netIn)
-        body.addView(netCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-
-        // ==================== 4. OVERLAY & HUD CUSTOMIZER ====================
-        val ovCard = Ui.card(context, accent)
-        val ovIn = Ui.vbox(context, 15, 14, 15, 14)
-        ovIn.addView(text("KUSTOMISASI HANDLE & HUD IN-GAME", 10f, accent, true, mono = true))
-        ovIn.addView(text("Berlaku saat membuka game berikutnya (atau toggle HUD/handle).", 10f, Pal.DIM).apply { setPadding(0, dp(3), 0, dp(10)) })
-
-        val handleRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        val hBottom = text("PIL BAWAH", 10f, Color.WHITE, true, mono = true)
-        val hSide = text("TAB TEPI LAYAR", 10f, Color.WHITE, true, mono = true)
-        fun paintHandleMode() {
-            val side = Store.int(context, "handle_mode", 0) == 1
-            hBottom.background = Ui.chamfer(context, if (!side) accent else Pal.TILE, if (!side) accent else Pal.LINE, 10)
-            hBottom.setTextColor(if (!side) Color.WHITE else Pal.DIM)
-            hSide.background = Ui.chamfer(context, if (side) accent else Pal.TILE, if (side) accent else Pal.LINE, 10)
-            hSide.setTextColor(if (side) Color.WHITE else Pal.DIM)
-        }
-        hBottom.apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10)); setOnClickListener { Store.setInt(context, "handle_mode", 0); paintHandleMode() } }
-        hSide.apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10)); setOnClickListener { Store.setInt(context, "handle_mode", 1); paintHandleMode() } }
-        paintHandleMode()
-        handleRow.addView(hBottom, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        handleRow.addView(hSide, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
-        ovIn.addView(handleRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-
-        val hudOpts = listOf(
-            "hud_ram" to "Tampilkan RAM di HUD",
-            "hud_temp" to "Tampilkan Suhu (°C) di HUD",
-            "hud_fps" to "Tampilkan FPS di HUD",
-            "hud_ping" to "Tampilkan Ping (ms) di HUD",
-            "hud_hz" to "Tampilkan Refresh Rate (Hz) di HUD"
-        )
-        hudOpts.forEach { (k, lbl) ->
-            val r = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4), 0, dp(4)) }
-            r.addView(text(lbl, 11f, Pal.SOFT), LinearLayout.LayoutParams(0, -2, 1f))
-            val sw = Switch(context).apply {
-                isChecked = Store.bool(context, k, true)
-                setOnCheckedChangeListener { _, chk -> Store.setBool(context, k, chk) }
-            }
-            r.addView(sw)
-            ovIn.addView(r)
-        }
-        ovCard.addView(ovIn)
-        body.addView(ovCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-
-        // ==================== 5. STOPWATCH + LAP ====================
-        val watchCard = Ui.card(context, accent)
-        val watch = Ui.vbox(context, 15, 14, 15, 14)
-        watch.addView(text("STOPWATCH SESI & LAP", 10f, Pal.DIM, true, mono = true))
-        watchValue = text("00:00:00", 31f, Color.WHITE, true, mono = true).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(12)) }
-        watch.addView(watchValue)
-        val wr = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        watchButton = action("MULAI", true) { toggleWatch() }
-        wr.addView(watchButton, LinearLayout.LayoutParams(0, dp(42), 1.1f).apply { rightMargin = dp(5) })
-        wr.addView(action("LAP", false) { recordLap() }, LinearLayout.LayoutParams(0, dp(42), 0.8f).apply { leftMargin = dp(3); rightMargin = dp(3) })
-        wr.addView(action("RESET", false) { resetWatch() }, LinearLayout.LayoutParams(0, dp(42), 0.8f).apply { leftMargin = dp(5) })
-        watch.addView(wr)
-        lapListTv = text("", 10f, Pal.SOFT, mono = true).apply { setPadding(0, dp(8), 0, 0); visibility = View.GONE }
-        watch.addView(lapListTv)
-        watchCard.addView(watch)
-        body.addView(watchCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-
-        // ==================== 6. COUNTDOWN / BREAK REMINDER ====================
-        val timerCard = Ui.card(context, accent)
-        val timer = Ui.vbox(context, 15, 14, 15, 14)
-        timer.addView(text("COUNTDOWN / BREAK REMINDER", 10f, Pal.DIM, true, mono = true))
-        timerValue = text("00:15:00", 29f, Color.WHITE, true, mono = true).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(4)) }
-        timer.addView(timerValue)
-        timerState = text("Atur durasi atau pilih preset cepat.", 10f, Pal.DIM).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(8)) }
-        timer.addView(timerState)
-        val presets = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(15, 30, 45, 60).forEachIndexed { idx, m ->
-            val pb = text("${m}M", 10f, Color.WHITE, true, mono = true).apply {
-                gravity = Gravity.CENTER
-                background = Ui.chamfer(context, Pal.TILE, Pal.LINE, 8)
-                setPadding(0, dp(8), 0, dp(8))
-                setOnClickListener {
-                    timerInput.setText(m.toString())
-                    startTimer()
-                }
-            }
-            presets.addView(pb, LinearLayout.LayoutParams(0, -2, 1f).apply { if (idx > 0) leftMargin = dp(6) })
-        }
-        timer.addView(presets, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        val tr = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        timerInput = EditText(context).apply {
-            setText("15"); inputType = InputType.TYPE_CLASS_NUMBER
-            textSize = 15f; setTextColor(Color.WHITE); setHintTextColor(Pal.DIM); hint = "Menit"
-            background = Ui.chamfer(context, Pal.TILE, Pal.LINE, 10)
-            setPadding(dp(12), 0, dp(12), 0); singleLine = true
-        }
-        tr.addView(timerInput, LinearLayout.LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(8) })
-        timerButton = action("MULAI TIMER", true) { startTimer() }
-        tr.addView(timerButton, LinearLayout.LayoutParams(0, dp(44), 1.3f))
-        timer.addView(tr)
-        timer.addView(action("RESET TIMER", false) {
-            timerRunning = false; timerRemaining = 0L; timerValue.text = format(0)
-            timerButton.text = "MULAI TIMER"; timerState.text = "Timer direset."
-        }, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(8) })
-        timerCard.addView(timer)
-        body.addView(timerCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
-
-        // ==================== 7. CATATAN GAMING ====================
-        val notesCard = Ui.card(context, accent)
-        val notes = Ui.vbox(context, 15, 14, 15, 14)
-        notes.addView(text("CATATAN GAMING TAKTIKAL", 10f, Pal.DIM, true, mono = true))
-        notes.addView(text("Simpan build hero, sensitivitas gyro, strategi, atau target sesi.", 10f, Pal.DIM).apply { setPadding(0, dp(4), 0, dp(8)) })
-        noteInput = EditText(context).apply {
-            setText(Store.str(context, "gaming_notes")); hint = "Tulis catatan sesi..."
-            setTextColor(Color.WHITE); setHintTextColor(Pal.DIM); textSize = 12f
-            minLines = 4; maxLines = 8; gravity = Gravity.TOP or Gravity.START
-            background = Ui.chamfer(context, Color.parseColor("#070A10"), Pal.LINE, 10)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        notes.addView(noteInput, LinearLayout.LayoutParams(-1, -2))
-        val nr = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        nr.addView(action("SIMPAN CATATAN", true) { saveNotes() }, LinearLayout.LayoutParams(0, dp(42), 1.3f).apply { rightMargin = dp(6) })
-        nr.addView(action("HAPUS", false) { noteInput.setText(""); saveNotes() }, LinearLayout.LayoutParams(0, dp(42), 0.7f).apply { leftMargin = dp(6) })
-        notes.addView(nr, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(9) })
-        notesCard.addView(notes)
-        body.addView(notesCard)
-
+        syncTimerUi()
+        renderDaily()
+        updateFrame()
         return ScrollView(context).apply { isFillViewport = true; addView(body) }
     }
 
-    private fun syncCrossStudio() {
-        crossPreview.loadFromStore(context)
-        val st = Store.int(context, "cross_style", 0).coerceIn(0, 4)
-        crossStyleBtns.forEachIndexed { i, b ->
-            val on = i == st
-            b.background = Ui.chamfer(context, if (on) accent else Pal.TILE, if (on) accent else Pal.LINE, 8)
-            b.setTextColor(if (on) Color.WHITE else Pal.DIM)
+    // ---------- 1. stopwatch ----------
+    private fun buildStopwatch(): View {
+        val c = card("STOPWATCH SESI", "Mulai saat masuk game. Catat sesi untuk menambah ke target harian.")
+        watchValue = Ui.tv(context, "00:00:00", 31f, Color.WHITE, bold = true, mono = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(12))
         }
-        val ci = Store.int(context, "cross_color", 0).coerceIn(0, Cross.COLORS.size - 1)
-        crossColorBtns.forEachIndexed { i, v ->
-            val on = i == ci
-            v.background = Ui.rr(context, Cross.COLORS[i], if (on) Color.WHITE else Pal.LINE, 14)
-            v.scaleX = if (on) 1.15f else 0.92f
-            v.scaleY = if (on) 1.15f else 0.92f
+        c.put(watchValue)
+        watchButton = action("MULAI", true) { toggleWatch() }
+        c.put(hrow(watchButton, action("LAP", false) { addLap() }, action("RESET", false) { resetWatch() }))
+        c.put(action("CATAT SESI KE TARGET HARIAN", false) { logSession() }, 8)
+        lapView = Ui.tv(context, "", 11f, Pal.SOFT, mono = true).apply {
+            setPadding(0, dp(10), 0, 0)
+            visibility = View.GONE
         }
-        val sz = Store.int(context, "cross_size", 1).coerceIn(0, 2)
-        crossSizeBtns.forEachIndexed { i, b ->
-            val on = i == sz
-            b.background = Ui.chamfer(context, if (on) accent else Pal.TILE, if (on) accent else Pal.LINE, 8)
-            b.setTextColor(if (on) Color.WHITE else Pal.DIM)
-        }
+        c.put(lapView)
+        return c
     }
 
-    private fun onReactTap() {
-        handler.removeCallbacks(reactGoTask)
-        when (reactState) {
-            0 -> {
-                reactState = 1
-                reactPad.text = "TUNGGU HIJAU..."
-                reactPad.background = Ui.chamfer(context, Pal.alpha(Pal.AMBER, 90), Pal.AMBER, 12)
-                val delay = 1200L + (SystemClock.uptimeMillis() % 2100L)
-                handler.postDelayed(reactGoTask, delay)
-            }
-            1 -> {
-                reactState = 0
-                reactPad.text = "TERLALU CEPAT! KETUK ULANG"
-                reactPad.background = Ui.chamfer(context, Pal.alpha(Pal.BAD, 90), Pal.BAD, 12)
-            }
-            2 -> {
-                val ms = ((System.nanoTime() - reactGoNs) / 1_000_000L).coerceAtLeast(1L)
-                reactState = 0
-                if (ms < reactBest) reactBest = ms
-                reactHistory.add(ms)
-                if (reactHistory.size > 5) reactHistory.removeAt(0)
-                val avg = reactHistory.sum() / reactHistory.size
-                reactPad.text = "$ms ms · KETUK LAGI"
-                reactPad.background = Ui.chamfer(context, Pal.TILE, accent, 12)
-                reactStatsTv.text = "Terbaik: ${reactBest}ms  ·  Rata (${reactHistory.size}x): ${avg}ms"
-            }
-        }
-    }
-
-    private fun syncNetHostBtns(hosts: List<Pair<String, String>>) {
-        netHostBtns.forEachIndexed { i, b ->
-            val on = hosts[i].first == netHost
-            b.background = Ui.chamfer(context, if (on) accent else Pal.TILE, if (on) accent else Pal.LINE, 8)
-            b.setTextColor(if (on) Color.WHITE else Pal.DIM)
-        }
-    }
-
-    private fun runNetLab() {
-        if (netTesting) return
-        netTesting = true
-        netResultTv.text = "Mengirim 8 probe TCP ke $netHost:53..."
-        val target = netHost
-        thread {
-            val samples = ArrayList<Int>()
-            var lost = 0
-            repeat(8) {
-                try {
-                    Socket().use { sk ->
-                        val st = System.nanoTime()
-                        sk.connect(InetSocketAddress(target, 53), 1500)
-                        samples.add(((System.nanoTime() - st) / 1_000_000L).toInt())
-                    }
-                } catch (_: Throwable) {
-                    lost++
-                }
-                try { Thread.sleep(160) } catch (_: Throwable) {}
-            }
-            val netSum = Net.summary(context)
-            handler.post {
-                netTesting = false
-                if (samples.isEmpty()) {
-                    netResultTv.text = "Jaringan: $netSum\nSemua probe ($lost/8) gagal. Periksa koneksi."
-                } else {
-                    val mn = samples.minOrNull() ?: 0
-                    val mx = samples.maxOrNull() ?: 0
-                    val av = samples.sum() / samples.size
-                    val jitter = mx - mn
-                    val grade = when {
-                        lost >= 2 || av > 130 -> "KURANG STABIL"
-                        jitter > 50 || av > 80 -> "CUKUP"
-                        else -> "PRIMA (ESPORTS READY)"
-                    }
-                    netResultTv.text = "Jaringan: $netSum · Target: $target\nMin: ${mn}ms · Rata: ${av}ms · Maks: ${mx}ms · Jitter: ${jitter}ms · Drop: $lost/8\nStatus: $grade"
-                }
-            }
-        }
-    }
+    private fun elapsed(): Long =
+        if (watchRunning) SystemClock.elapsedRealtime() - watchBase + watchAccum else watchAccum
 
     private fun toggleWatch() {
         if (watchRunning) {
             watchAccum += SystemClock.elapsedRealtime() - watchBase
-            watchRunning = false; watchButton.text = "LANJUTKAN"
+            watchRunning = false
+            watchButton.text = "LANJUTKAN"
             watchValue.text = format(watchAccum)
         } else {
-            watchBase = SystemClock.elapsedRealtime(); watchRunning = true; watchButton.text = "JEDA"
-            handler.removeCallbacks(tick); handler.post(tick)
+            watchBase = SystemClock.elapsedRealtime()
+            watchRunning = true
+            watchButton.text = "JEDA"
+            ensureTick()
         }
     }
 
-    private fun recordLap() {
-        val elapsed = if (watchRunning) SystemClock.elapsedRealtime() - watchBase + watchAccum else watchAccum
-        if (elapsed <= 0L) return
-        laps.add(0, "LAP #${laps.size + 1}  ·  ${format(elapsed)}")
-        lapListTv.visibility = View.VISIBLE
-        lapListTv.text = laps.take(5).joinToString("\n")
+    private fun addLap() {
+        val now = elapsed()
+        if (now <= 0L) return
+        laps.add(now)
+        val sb = StringBuilder()
+        val start = (laps.size - 6).coerceAtLeast(0)
+        for (i in laps.size - 1 downTo start) {
+            val prev = if (i == 0) 0L else laps[i - 1]
+            sb.append(String.format(Locale.US, "LAP %02d  %s  +%s\n", i + 1, format(laps[i]), format(laps[i] - prev)))
+        }
+        lapView.text = sb.toString().trimEnd()
+        lapView.visibility = View.VISIBLE
     }
 
     private fun resetWatch() {
-        watchRunning = false; watchAccum = 0L; watchValue.text = format(0); watchButton.text = "MULAI"
-        laps.clear(); lapListTv.text = ""; lapListTv.visibility = View.GONE
+        watchRunning = false
+        watchAccum = 0L
+        laps.clear()
+        lapView.text = ""
+        lapView.visibility = View.GONE
+        watchValue.text = format(0L)
+        watchButton.text = "MULAI"
+    }
+
+    private fun logSession() {
+        val mins = (elapsed() / 60000L).toInt()
+        if (mins < 1) {
+            toast("Sesi kurang dari 1 menit tidak dicatat")
+            return
+        }
+        val daily = loadDaily()
+        val key = dayKey(0)
+        daily[key] = (daily[key] ?: 0) + mins
+        saveDaily(daily)
+        Store.log(context, "SESI TOOLBOX ${fmtMin(mins)}")
+        resetWatch()
+        renderDaily()
+        toast("Sesi ${fmtMin(mins)} dicatat")
+    }
+
+    // ---------- 2. target & riwayat harian ----------
+    private fun buildDaily(): View {
+        val c = card("TARGET MAIN HARIAN", "Pantau durasi bermain supaya tetap seimbang.")
+        dailyText = Ui.tv(context, "", 18f, Color.WHITE, bold = true, mono = true)
+        c.put(dailyText)
+        val bar = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        dailyFill = View(context)
+        dailyRest = View(context)
+        bar.addView(dailyFill)
+        bar.addView(dailyRest)
+        c.put(bar, 10)
+        dailyStatus = Ui.tv(context, "", 11f, Pal.SOFT).apply { setPadding(0, dp(8), 0, dp(10)) }
+        c.put(dailyStatus)
+        goalInput = input("Menit", Store.int(context, KEY_GOAL, 180).toString())
+        c.put(hrow(goalInput, action("SIMPAN TARGET", true) { saveGoal() }))
+        dailyHistory = Ui.tv(context, "", 11f, Pal.SOFT, mono = true).apply { setPadding(0, dp(12), 0, 0) }
+        c.put(dailyHistory)
+        return c
+    }
+
+    private fun dayKey(offset: Int): String {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, -offset)
+        return String.format(Locale.US, "%04d%02d%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
+    }
+
+    private fun loadDaily(): MutableMap<String, Int> {
+        val m = LinkedHashMap<String, Int>()
+        for (part in Store.str(context, KEY_DAILY).split(";")) {
+            val p = part.split(":")
+            if (p.size == 2) {
+                val v = p[1].toIntOrNull()
+                if (v != null) m[p[0]] = v
+            }
+        }
+        return m
+    }
+
+    private fun saveDaily(m: Map<String, Int>) {
+        val keep = (0 until 14).map { dayKey(it) }.toSet()
+        Store.setStr(context, KEY_DAILY, m.filter { it.key in keep }.entries.joinToString(";") { "${it.key}:${it.value}" })
+    }
+
+    private fun saveGoal() {
+        val v = goalInput.text?.toString()?.trim()?.toIntOrNull()
+        if (v == null || v !in 10..1440) {
+            toast("Masukkan target 10–1440 menit")
+            return
+        }
+        Store.setInt(context, KEY_GOAL, v)
+        renderDaily()
+        toast("Target disimpan")
+    }
+
+    private fun renderDaily() {
+        val daily = loadDaily()
+        val today = daily[dayKey(0)] ?: 0
+        val goal = Store.int(context, KEY_GOAL, 180).coerceAtLeast(1)
+        val frac = (today.toFloat() / goal.toFloat()).coerceIn(0f, 1f)
+        val over = today >= goal
+        dailyText.text = "${fmtMin(today)} / ${fmtMin(goal)}"
+        dailyFill.layoutParams = LinearLayout.LayoutParams(0, dp(8), frac)
+        dailyRest.layoutParams = LinearLayout.LayoutParams(0, dp(8), 1f - frac)
+        dailyFill.background = Ui.rr(context, if (over) Pal.AMBER else accent, 0, 4)
+        dailyRest.background = Ui.rr(context, Pal.TILE, 0, 4)
+        dailyStatus.text = if (over) "Target tercapai. Waktunya istirahat dan lakukan hal lain."
+        else "Sisa ${fmtMin(goal - today)} sebelum target hari ini."
+        val fmt = SimpleDateFormat("EEE dd/MM", Locale.getDefault())
+        val sb = StringBuilder()
+        for (i in 0 until 7) {
+            val cal = Calendar.getInstance()
+            cal.add(Calendar.DAY_OF_YEAR, -i)
+            val m = daily[dayKey(i)] ?: 0
+            sb.append(String.format(Locale.US, "%-11s %s\n", fmt.format(cal.time), if (m > 0) fmtMin(m) else "-"))
+        }
+        dailyHistory.text = "7 HARI TERAKHIR\n" + sb.toString().trimEnd()
+    }
+
+    // ---------- 3. countdown + notifikasi ----------
+    private fun buildTimer(): View {
+        val c = card("PENGINGAT ISTIRAHAT", "Countdown dengan notifikasi sistem, tetap berbunyi walau aplikasi ditutup.")
+        timerValue = Ui.tv(context, format(15 * 60_000L), 29f, Color.WHITE, bold = true, mono = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, dp(4))
+        }
+        c.put(timerValue)
+        timerState = Ui.tv(context, "Atur durasi lalu mulai.", 10f, Pal.DIM).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(10))
+        }
+        c.put(timerState)
+        timerInput = input("Menit", "15")
+        timerButton = action("MULAI TIMER", true) { startTimer() }
+        val presets = hrow(
+            action("15m", false) { setPreset(15) },
+            action("30m", false) { setPreset(30) },
+            action("45m", false) { setPreset(45) },
+            action("60m", false) { setPreset(60) }
+        )
+        c.put(presets)
+        c.put(hrow(timerInput, timerButton), 8)
+        c.put(action("HENTIKAN TIMER", false) { cancelTimer() }, 8)
+        return c
+    }
+
+    private fun setPreset(m: Int) {
+        timerInput.setText(m.toString())
+        if (timerEnd <= 0L) timerValue.text = format(m * 60_000L)
+    }
+
+    private fun alarmHint(): String =
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) "TIMER AKTIF • izinkan notifikasi di pengaturan sistem agar pengingat tampil saat app ditutup"
+        else "TIMER AKTIF • notifikasi akan muncul saat waktu habis"
+
+    private fun loadTimer() {
+        timerEnd = Store.str(context, BreakAlarm.KEY_END, "0").toLongOrNull() ?: 0L
+    }
+
+    private fun syncTimerUi() {
+        loadTimer()
+        if (timerEnd > 0L) {
+            timerButton.text = "MULAI ULANG"
+            timerState.text = alarmHint()
+            ensureTick()
+        } else {
+            timerButton.text = "MULAI TIMER"
+        }
     }
 
     private fun startTimer() {
-        val mins = timerInput.text.toString().toIntOrNull()
+        val mins = timerInput.text?.toString()?.trim()?.toIntOrNull()
         if (mins == null || mins !in 1..1440) {
-            timerState.text = "Masukkan 1–1440 menit."; return
+            timerState.text = "Masukkan 1–1440 menit."
+            return
         }
-        timerRemaining = mins * 60_000L
-        timerEnd = SystemClock.elapsedRealtime() + timerRemaining
-        timerRunning = true; timerState.text = "TIMER AKTIF • tetap di aplikasi untuk pembaruan waktu"
+        timerEnd = System.currentTimeMillis() + mins * 60_000L
+        Store.setStr(context, BreakAlarm.KEY_END, timerEnd.toString())
+        BreakAlarm.schedule(context, timerEnd)
+        timerValue.text = format(mins * 60_000L, true)
+        timerState.text = alarmHint()
         timerButton.text = "MULAI ULANG"
-        handler.removeCallbacks(tick); handler.post(tick)
+        ensureTick()
     }
 
-    @Suppress("DEPRECATION")
-    private fun notifyTimerDone() {
+    private fun cancelTimer() {
+        BreakAlarm.cancel(context)
+        timerEnd = 0L
+        Store.setStr(context, BreakAlarm.KEY_END, "0")
+        val mins = timerInput.text?.toString()?.trim()?.toIntOrNull() ?: 15
+        timerValue.text = format(mins.coerceIn(0, 1440) * 60_000L)
+        timerState.text = "Timer dihentikan."
+        timerButton.text = "MULAI TIMER"
+    }
+
+    private fun finishTimer() {
+        timerEnd = 0L
+        Store.setStr(context, BreakAlarm.KEY_END, "0")
+        timerState.text = "WAKTU HABIS • ISTIRAHAT SEJENAK"
+        timerButton.text = "MULAI LAGI"
+        timerValue.text = format(0L)
+    }
+
+    private fun ensureTick() {
+        handler.removeCallbacks(tick)
+        handler.post(tick)
+    }
+
+    // ---------- 4. checklist pra-main ----------
+    private fun buildChecklist(): View {
+        val c = card("CHECKLIST PRA-MAIN", "Centang sebelum mulai agar sesi lancar.")
+        checked.clear()
+        for (s in Store.str(context, KEY_CHECK).split(",")) {
+            val i = s.toIntOrNull()
+            if (i != null && i in 0 until CHECK_COUNT) checked.add(i)
+        }
+        checkTexts.forEachIndexed { i, t ->
+            val row = Ui.tv(context, "", 12f, Color.WHITE).apply {
+                setPadding(dp(4), dp(9), dp(4), dp(9))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    if (!checked.remove(i)) checked.add(i)
+                    saveChecks()
+                    paintChecks()
+                }
+            }
+            checkRows.add(row)
+            c.put(row)
+        }
+        checkSummary = Ui.tv(context, "", 11f, Pal.SOFT, bold = true).apply { setPadding(0, dp(8), 0, dp(8)) }
+        c.put(checkSummary)
+        c.put(action("RESET CHECKLIST", false) { checked.clear(); saveChecks(); paintChecks() })
+        paintChecks()
+        return c
+    }
+
+    private fun saveChecks() {
+        Store.setStr(context, KEY_CHECK, checked.sorted().joinToString(","))
+    }
+
+    private fun paintChecks() {
+        checkRows.forEachIndexed { i, r ->
+            val on = i in checked
+            r.text = (if (on) "☑  " else "☐  ") + checkTexts[i]
+            r.setTextColor(if (on) Pal.GREEN else Color.WHITE)
+        }
+        checkSummary.text = if (checked.size == CHECK_COUNT) "SIAP MAIN" else "${checked.size}/$CHECK_COUNT siap"
+    }
+
+    // ---------- 5. pemilih acak ----------
+    private fun buildPicker(): View {
+        val c = card("PEMILIH ACAK", "Bingung main apa atau siapa yang duluan? Serahkan ke acak.")
+        pickResult = Ui.tv(context, "—", 20f, Color.WHITE, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, dp(12))
+        }
+        c.put(pickResult)
+        c.put(action("PILIH GAME ACAK DARI LIBRARY", true) { pickGame() })
+        pickPlay = action("BUKA GAME INI", false) { launchPicked() }
+        pickPlay.visibility = View.GONE
+        c.put(pickPlay, 8)
+        c.put(hrow(
+            action("KOIN", false) { pickResult.text = if (Random.nextBoolean()) "ANGKA" else "GAMBAR"; hidePlay() },
+            action("D6", false) { pickResult.text = "🎲 ${Random.nextInt(1, 7)}"; hidePlay() },
+            action("D20", false) { pickResult.text = "🎲 ${Random.nextInt(1, 21)}"; hidePlay() }
+        ), 8)
+        return c
+    }
+
+    private fun hidePlay() {
+        pickedPkg = null
+        pickPlay.visibility = View.GONE
+    }
+
+    private fun pickGame() {
+        val list = Store.games(context).toList()
+        if (list.isEmpty()) {
+            pickResult.text = "Library masih kosong"
+            hidePlay()
+            toast("Tambahkan game di tab SPACE terlebih dahulu")
+            return
+        }
+        val pkg = list[Random.nextInt(list.size)]
+        val pm = context.packageManager
+        val name = try {
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Exception) {
+            pkg
+        }
+        pickedPkg = pkg
+        pickResult.text = name
+        pickPlay.visibility = View.VISIBLE
+    }
+
+    private fun launchPicked() {
+        val pkg = pickedPkg ?: return
+        val i = context.packageManager.getLaunchIntentForPackage(pkg)
+        if (i == null) {
+            toast("Game tidak dapat dibuka")
+            return
+        }
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
-            val vib = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-            if (vib != null && vib.hasVibrator()) {
-                if (Build.VERSION.SDK_INT >= 26) vib.vibrate(VibrationEffect.createOneShot(350, VibrationEffect.DEFAULT_AMPLITUDE))
-                else vib.vibrate(350)
-            }
-        } catch (_: Throwable) {}
-        try {
-            val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
-            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 300)
-            handler.postDelayed({ try { tg.release() } catch (_: Throwable) {} }, 500)
-        } catch (_: Throwable) {}
+            context.startActivity(i)
+        } catch (e: Exception) {
+            toast("Gagal membuka game")
+        }
     }
 
-    private fun saveNotes() {
-        Store.setStr(context, "gaming_notes", noteInput.text?.toString()?.take(8000).orEmpty())
-        Toast.makeText(context, "Catatan tersimpan", Toast.LENGTH_SHORT).show()
+    // ---------- 6. kalkulator frame-time ----------
+    private fun buildFrame(): View {
+        val c = card("KALKULATOR FRAME-TIME", "Berapa milidetik yang tersedia untuk tiap frame pada FPS tertentu.")
+        fpsInput = input("FPS", "60", true)
+        fpsInput.addTextChangedListener(watcher { updateFrame() })
+        c.put(fpsInput.also { it.minimumHeight = dp(44) })
+        fpsResult = Ui.tv(context, "", 12f, Pal.SOFT, mono = true).apply { setPadding(0, dp(10), 0, 0) }
+        c.put(fpsResult)
+        return c
     }
 
-    // Pad interaktif untuk mengukur multi-touch & input polling rate (Hz) dari MotionEvent nyata.
-    private class TouchTelemetryPad(c: Context, private val accent: Int) : View(c) {
-        private val d = c.resources.displayMetrics.density
-        private val sp = c.resources.displayMetrics.scaledDensity
-        private val bgP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#06090F") }
-        private val borderP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * d; color = Pal.LINE }
-        private val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.8f * d; color = accent }
-        private val txtP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.MONOSPACE; textAlign = Paint.Align.CENTER; color = Pal.SOFT; textSize = 10f * sp
+    private fun updateFrame() {
+        val fps = num(fpsInput)
+        if (fps == null || fps <= 0.0 || fps > 1000.0) {
+            fpsResult.text = "Masukkan FPS 1–1000."
+            return
         }
-        private val ptsX = FloatArray(10)
-        private val ptsY = FloatArray(10)
-        private var ptrCount = 0
-        private var lastEventNs = 0L
-        private var estHz = 0
+        val sb = StringBuilder()
+        sb.append(String.format(Locale.US, "%.0f FPS = %.2f ms per frame\n\nREFERENSI\n", fps, 1000.0 / fps))
+        for (f in listOf(30, 60, 90, 120, 144)) {
+            sb.append(String.format(Locale.US, "%3d FPS   %6.2f ms\n", f, 1000.0 / f))
+        }
+        fpsResult.text = sb.toString().trimEnd()
+    }
 
-        @SuppressLint("ClickableViewAccessibility")
-        override fun onTouchEvent(ev: MotionEvent): Boolean {
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> {
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    val now = System.nanoTime()
-                    if (lastEventNs > 0L && ev.actionMasked == MotionEvent.ACTION_MOVE) {
-                        val dtNs = now - lastEventNs
-                        if (dtNs in 500_000L..200_000_000L) {
-                            val hz = (1_000_000_000L / dtNs).toInt().coerceIn(1, 1000)
-                            estHz = if (estHz == 0) hz else (estHz * 4 + hz) / 5
-                        }
-                    }
-                    lastEventNs = now
-                    ptrCount = minOf(ev.pointerCount, 10)
-                    for (i in 0 until ptrCount) {
-                        ptsX[i] = ev.getX(i)
-                        ptsY[i] = ev.getY(i)
-                    }
-                    invalidate()
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    ptrCount = 0
-                    lastEventNs = 0L
-                    invalidate()
-                }
-            }
-            return true
-        }
+    // ---------- 7. perencana baterai ----------
+    private fun buildBattery(): View {
+        val c = card("PERENCANA BATERAI", "Perkirakan lama main. Konsumsi per jam: catat % baterai sebelum dan sesudah satu sesi.")
+        batNow = input("Baterai %", currentBattery(), true)
+        batReserve = input("Sisa target %", "20", true)
+        batDrain = input("Konsumsi %/jam", "20", true)
+        c.put(hrow(batNow, batReserve, batDrain))
+        batResult = Ui.tv(context, "", 13f, Color.WHITE, bold = true).apply { setPadding(0, dp(12), 0, 0) }
+        c.put(action("HITUNG", true) { calcBattery() }, 10)
+        c.put(batResult)
+        return c
+    }
 
-        override fun onDraw(cv: Canvas) {
-            val w = width.toFloat(); val h = height.toFloat()
-            val path = chamferPath(w, h, 10 * d, true, false, true, false)
-            cv.drawPath(path, bgP)
-            cv.drawPath(path, borderP)
-            if (ptrCount == 0) {
-                cv.drawText("TOUCH SENSOR PAD · SENTUH / GESER UNTUK CEK HZ", w / 2f, h / 2f + 4 * d, txtP)
-            } else {
-                for (i in 0 until ptrCount) {
-                    cv.drawCircle(ptsX[i], ptsY[i], 22f * d, ringP)
-                    cv.drawLine(ptsX[i] - 28f * d, ptsY[i], ptsX[i] + 28f * d, ptsY[i], borderP)
-                    cv.drawLine(ptsX[i], ptsY[i] - 28f * d, ptsX[i], ptsY[i] + 28f * d, borderP)
-                }
-                cv.drawText("SENTUH: $ptrCount JARI  ·  INPUT RATE: ~${estHz} Hz", w / 2f, 18f * d, txtP)
-            }
+    private fun currentBattery(): String {
+        return try {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            val v = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (v in 1..100) v.toString() else "80"
+        } catch (e: Exception) {
+            "80"
         }
+    }
+
+    private fun calcBattery() {
+        val now = num(batNow)
+        val res = num(batReserve)
+        val drain = num(batDrain)
+        if (now == null || res == null || drain == null || drain <= 0.0 || now < 1.0 || now > 100.0 || res < 0.0 || res > 99.0) {
+            batResult.text = "Isi baterai 1–100, sisa target 0–99, dan konsumsi per jam lebih dari 0."
+            return
+        }
+        if (now <= res) {
+            batResult.text = "Baterai sudah berada di bawah sisa target."
+            return
+        }
+        val mins = ((now - res) / drain * 60.0).toInt()
+        batResult.text = "Perkiraan: ${mins / 60} jam ${mins % 60} menit bermain"
+    }
+
+    // ---------- 8. catatan ----------
+    private fun buildNotes(): View {
+        val c = card("CATATAN GAMING", "Simpan build, strategi, target, atau catatan sesi. Tersimpan otomatis saat halaman ditutup.")
+        noteInput = EditText(context).apply {
+            setText(Store.str(context, KEY_NOTES))
+            hint = "Tulis catatan sesi..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Pal.DIM)
+            textSize = 12f
+            minLines = 4
+            maxLines = 8
+            gravity = Gravity.TOP or Gravity.START
+            background = Ui.rr(context, Pal.BG, Pal.LINE, 12)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        c.put(noteInput)
+        c.put(action("SIMPAN CATATAN", true) { saveNotes(true) }, 9)
+        return c
+    }
+
+    private fun saveNotes(showToast: Boolean) {
+        if (!::noteInput.isInitialized) return
+        Store.setStr(context, KEY_NOTES, noteInput.text?.toString()?.take(8000).orEmpty())
+        if (showToast) toast("Catatan tersimpan")
+    }
+
+    // ---------- siklus hidup (dipanggil dari MainActivity) ----------
+    fun onHostResume() {
+        syncTimerUi()
+        if (watchRunning) ensureTick()
+        renderDaily()
+    }
+
+    fun onHostPause() {
+        handler.removeCallbacks(tick)
+        saveNotes(false)
     }
 }

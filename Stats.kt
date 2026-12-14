@@ -13,17 +13,18 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.Executors
 
-// Profil performa 4-tier ROG (HEMAT / SEIMBANG / PERFORMA / X-MODE).
+// Profil performa (sama dengan yang di MainActivity) + profil per game.
+// Profil per game memasang refresh rate dan sentuhan saat game dibuka, lalu mengembalikannya saat keluar.
 object Prof {
-    val names = listOf("HEMAT", "SEIMBANG", "PERFORMA", "X-MODE")
+    val names = listOf("HEMAT", "SEIMBANG", "PERFORMA", "TURBO")
     val mode = intArrayOf(0, 1, 1, 2)
     val hz = intArrayOf(60, 0, 90, 120)
     val tp = intArrayOf(0, 1, 2, 2)
     val desc = listOf(
-        "Eco Stealth: hemat baterai & suhu. 60 Hz, sentuhan normal, pembersihan ringan.",
-        "Balanced: untuk harian. Refresh rate otomatis, sentuhan seimbang.",
-        "Pro Gaming: untuk game berat. 90 Hz, sentuhan agresif, pembersihan seimbang.",
-        "X-Mode Extreme: performa penuh. 120 Hz+, sentuhan agresif, pembersihan agresif."
+        "Hemat baterai dan suhu. 60 Hz, sentuhan normal, pembersihan ringan.",
+        "Untuk harian. Refresh rate otomatis, sentuhan seimbang.",
+        "Untuk game berat. 90 Hz, sentuhan agresif, pembersihan seimbang.",
+        "Performa maksimal. 120 Hz, sentuhan agresif, pembersihan agresif. HP lebih cepat panas."
     )
 
     private val ex = Executors.newSingleThreadExecutor()
@@ -31,6 +32,7 @@ object Prof {
     private var prevTp = 0
     private var active = false
 
+    // -1 = ikut profil global, 0..3 = profil khusus game ini.
     fun forGame(c: Context, pkg: String): Int = Store.int(c, "gp_$pkg", -1)
 
     fun setForGame(c: Context, pkg: String, v: Int) { Store.setInt(c, "gp_$pkg", v) }
@@ -49,7 +51,7 @@ object Prof {
             try {
                 Act.touch(app, tp[k])
                 Act.hz(app, hz[k])
-            } catch (_: Throwable) {}
+            } catch (e: Throwable) {}
         }
     }
 
@@ -64,12 +66,12 @@ object Prof {
             try {
                 Act.touch(app, t.coerceIn(0, 2))
                 Act.hz(app, h.coerceAtLeast(0))
-            } catch (_: Throwable) {}
+            } catch (e: Throwable) {}
         }
     }
 }
 
-// Laporan sesi bermain (16 terakhir): waktu, suhu puncak, baterai terpakai, rata-rata FPS.
+// Laporan sesi bermain (12 terakhir): waktu, suhu puncak, baterai terpakai, rata-rata FPS.
 object Sess {
     class Row(val ts: Long, val pkg: String, val name: String, val secs: Long, val bat: Int, val maxT: Float, val fps: Int)
 
@@ -80,7 +82,7 @@ object Sess {
         val line = System.currentTimeMillis().toString() + "|" + pkg + "|" + clean + "|" + secs + "|" +
             bat + "|" + String.format(Locale.US, "%.1f", maxT) + "|" + fps
         val old = Store.str(c, "sesslog").split("\n").filter { it.isNotBlank() }
-        Store.setStr(c, "sesslog", (listOf(line) + old).take(16).joinToString("\n"))
+        Store.setStr(c, "sesslog", (listOf(line) + old).take(12).joinToString("\n"))
         Store.setInt(c, "sess_cnt", Store.int(c, "sess_cnt", 0) + 1)
     }
 
@@ -99,18 +101,13 @@ object Sess {
         }
         return out
     }
-
-    @Synchronized
-    fun clear(c: Context) {
-        Store.setStr(c, "sesslog", "")
-    }
 }
 
-// Level, XP, streak, dan lencana ROG. Semua dihitung dari data nyata yang tersimpan.
+// Level, XP, streak, dan lencana. Semua dihitung dari data nyata yang tersimpan di perangkat.
 object Rank {
     class Badge(val glyph: String, val title: String, val desc: String, val on: Boolean)
 
-    private val titles = listOf("ROOKIE", "SCOUT", "RAIDER", "VETERAN", "ELITE", "CHAMPION", "LEGEND", "MYTHIC", "ROG IMMORTAL")
+    private val titles = listOf("ROOKIE", "SCOUT", "RAIDER", "VETERAN", "ELITE", "CHAMPION", "LEGEND", "MYTHIC")
     private val df = SimpleDateFormat("yyyyMMdd", Locale.US)
 
     private class Entry(val day: String, val pkg: String, val secs: Long)
@@ -172,29 +169,26 @@ object Rank {
         val cool = Sess.list(c).any { it.secs >= 1200L && it.maxT in 1f..37.9f }
         return listOf(
             Badge("1", "PEMULA", "Selesaikan sesi game pertama", sess >= 1),
-            Badge("5S", "X-RAIDER", "Selesaikan 5 sesi Game Space", sess >= 5),
-            Badge("10", "TUNER", "Jalankan OPTIMIZE NOW 10 kali", opt >= 10),
+            Badge("10", "TUKANG OPTIMASI", "Jalankan OPTIMIZE NOW 10 kali", opt >= 10),
             Badge("3H", "KONSISTEN", "Main 3 hari berturut-turut", st >= 3),
             Badge("7H", "BESI", "Main 7 hari berturut-turut", st >= 7),
             Badge("3J", "MARATON", "Main 3 jam dalam satu hari", bestDay(c) >= 10800L),
             Badge("5G", "PENJELAJAH", "Mainkan 5 game berbeda", games(c).size >= 5),
-            Badge("AC", "ICE COOL", "Sesi 20 mnt dengan suhu < 38°C", cool),
-            Badge("L5", "OUROBOROS", "Capai ROG Level 5", lv >= 5),
-            Badge("L10", "CYBER GOD", "Capai ROG Level 10", lv >= 10)
+            Badge("AC", "ADEM", "Sesi 20 menit dengan suhu di bawah 38°C", cool),
+            Badge("L5", "ULAR", "Capai level 5", lv >= 5)
         )
     }
 }
 
-// Halaman ARENA / SESI: kartu level 3D aurora, statistik, grafik batang 3D 7 hari, lencana hex 3D, dan log sesi.
+// Halaman PROFIL: kartu level dengan aurora, statistik, grafik 7 hari, lencana, game teratas.
 class PlayerPage(private val c: Context, private val accent: Int) {
     private val body = Ui.vbox(c, 16, 8, 16, 28)
     val view: View = ScrollView(c).apply { addView(body, ViewGroup.LayoutParams(-1, -2)) }
-    private val dfTime = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault())
 
     fun refresh() {
         body.removeAllViews()
-        body.addView(Ui.tv(c, "ROG ARENA & SESI", 22f, Color.WHITE, bold = true, spacing = 0.08f))
-        body.addView(Ui.tv(c, "Pangkat pemain, lencana metalik 3D, & statistik sesi", 11.5f, Pal.DIM).apply {
+        body.addView(Ui.tv(c, "PROFIL", 22f, Color.WHITE, bold = true, spacing = 0.08f))
+        body.addView(Ui.tv(c, "Level, lencana, dan statistik bermainmu", 12f, Pal.DIM).apply {
             setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 14))
         })
 
@@ -204,9 +198,9 @@ class PlayerPage(private val c: Context, private val accent: Int) {
         val hi = Rank.ceilXp(lv)
         val frac = ((xp - lo).toFloat() / (hi - lo).toFloat()).coerceIn(0f, 1f)
 
-        // Kartu level 3D + Aurora
-        val hero = Rog3DCard(c, accent, cutDp = 16, tiltEnabled = true)
-        hero.addView(Aurora(c, accent, Pal.CARD, 16), FrameLayout.LayoutParams(-1, -1))
+        // kartu level
+        val hero = FrameLayout(c)
+        hero.addView(Aurora(c, accent, Pal.CARD, 18), FrameLayout.LayoutParams(-1, -1))
         val col = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -215,7 +209,7 @@ class PlayerPage(private val c: Context, private val accent: Int) {
         val ring = LevelRing(c, accent)
         ring.level = lv
         ring.frac = frac
-        col.addView(ring, Ui.lp(Ui.dp(c, 176), Ui.dp(c, 176)))
+        col.addView(ring, Ui.lp(Ui.dp(c, 170), Ui.dp(c, 170)))
         col.addView(Ui.tv(c, Rank.title(lv), 18f, Color.WHITE, bold = true, spacing = 0.25f).apply {
             gravity = Gravity.CENTER
             setPadding(0, Ui.dp(c, 6), 0, 0)
@@ -227,48 +221,41 @@ class PlayerPage(private val c: Context, private val accent: Int) {
         hero.addView(col, FrameLayout.LayoutParams(-1, -2))
         body.addView(hero, Ui.lp(-1, -2))
 
-        // Empat statistik dalam 2x2 grid
+        // tiga statistik
+        val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
         val total = Rank.totalSecs(c)
         val st = Rank.streak(c)
-        val row1 = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
-        row1.addView(statTile("TOTAL MAIN", if (total <= 0L) "0m" else Play.dur(total)), Ui.lp(0, -2, 1f).apply { rightMargin = Ui.dp(c, 5) })
-        row1.addView(statTile("STREAK HARIAN", "$st hari"), Ui.lp(0, -2, 1f).apply { leftMargin = Ui.dp(c, 5) })
-        body.addView(row1, Ui.lp(-1, -2).apply { topMargin = Ui.dp(c, 10) })
+        row.addView(statTile("TOTAL MAIN", if (total <= 0L) "0m" else Play.dur(total)), Ui.lp(0, -2, 1f).apply { rightMargin = Ui.dp(c, 4) })
+        row.addView(statTile("STREAK", "$st hari"), Ui.lp(0, -2, 1f).apply { leftMargin = Ui.dp(c, 4); rightMargin = Ui.dp(c, 4) })
+        row.addView(statTile("OPTIMASI", Store.int(c, "opt_cnt", 0).toString() + "x"), Ui.lp(0, -2, 1f).apply { leftMargin = Ui.dp(c, 4) })
+        body.addView(row, Ui.lp(-1, -2).apply { topMargin = Ui.dp(c, 10) })
 
-        val row2 = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
-        row2.addView(statTile("OPTIMASI", Store.int(c, "opt_cnt", 0).toString() + "x"), Ui.lp(0, -2, 1f).apply { rightMargin = Ui.dp(c, 5) })
-        row2.addView(statTile("TOTAL SESI", Store.int(c, "sess_cnt", 0).toString() + "x"), Ui.lp(0, -2, 1f).apply { leftMargin = Ui.dp(c, 5) })
-        body.addView(row2, Ui.lp(-1, -2).apply { topMargin = Ui.dp(c, 8) })
-
-        // Grafik batang 3D 7 hari
-        body.addView(Ui.head(c, "7 HARI TERAKHIR (3D)", accent))
-        val wc = Ui.card(c, accent)
-        val wcIn = Ui.vbox(c, 12, 14, 12, 10)
+        // grafik 7 hari
+        body.addView(Ui.head(c, "7 HARI TERAKHIR"))
+        val wc = Ui.card(c).apply { setPadding(Ui.dp(c, 12), Ui.dp(c, 12), Ui.dp(c, 12), Ui.dp(c, 8)) }
         val wb = WeekBars(c, accent)
         wb.set(Play.week(c), Play.dayLabels())
-        wcIn.addView(wb, Ui.lp(-1, -2))
-        wc.addView(wcIn)
+        wc.addView(wb, Ui.lp(-1, -2))
         body.addView(wc, Ui.lp(-1, -2))
 
-        // Lencana heksagon 3D
+        // lencana
         val bs = Rank.badges(c)
-        body.addView(Ui.head(c, "LENCANA ROG  " + bs.count { it.on } + " / " + bs.size, accent))
+        body.addView(Ui.head(c, "LENCANA  " + bs.count { it.on } + " / " + bs.size))
         val grid = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
         bs.chunked(2).forEachIndexed { idx, pair ->
             val r = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
             r.addView(badgeTile(pair[0]), Ui.lp(0, -2, 1f).apply { rightMargin = Ui.dp(c, 5) })
             if (pair.size > 1) r.addView(badgeTile(pair[1]), Ui.lp(0, -2, 1f).apply { leftMargin = Ui.dp(c, 5) })
             else r.addView(View(c), Ui.lp(0, 1, 1f).apply { leftMargin = Ui.dp(c, 5) })
-            grid.addView(r, Ui.lp(-1, -2).apply { if (idx > 0) topMargin = Ui.dp(c, 8) })
+            grid.addView(r, Ui.lp(-1, -2).apply { if (idx > 0) topMargin = Ui.dp(c, 10) })
         }
         body.addView(grid, Ui.lp(-1, -2))
 
-        // Game teratas
-        val tg = Rank.games(c).take(5)
+        // game teratas
+        val tg = Rank.games(c).take(4)
         if (tg.isNotEmpty()) {
-            body.addView(Ui.head(c, "GAME TERATAS", accent))
-            val gc = Ui.card(c, accent)
-            val gcIn = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+            body.addView(Ui.head(c, "GAME TERATAS"))
+            val gc = Ui.card(c)
             val mx = (tg[0].second).coerceAtLeast(1L).toFloat()
             tg.forEachIndexed { i, g ->
                 val r = Ui.vbox(c, 16, 12, 16, 12)
@@ -283,62 +270,19 @@ class PlayerPage(private val c: Context, private val accent: Int) {
                 m.color = accent
                 m.frac = g.second / mx
                 r.addView(m, Ui.lp(-1, Ui.dp(c, 6)).apply { topMargin = Ui.dp(c, 8) })
-                gcIn.addView(r, Ui.lp(-1, -2))
-                if (i < tg.size - 1) gcIn.addView(View(c).apply { setBackgroundColor(Pal.LINE) }, Ui.lp(-1, 1))
+                gc.addView(r, Ui.lp(-1, -2))
+                if (i < tg.size - 1) gc.addView(View(c).apply { setBackgroundColor(Pal.LINE) }, Ui.lp(-1, 1))
             }
-            gc.addView(gcIn)
             body.addView(gc, Ui.lp(-1, -2))
         }
-
-        // Log sesi lengkap
-        val sessList = Sess.list(c)
-        body.addView(Ui.head(c, "LOG SESI BERMAIN (${sessList.size})", accent))
-        val sc = Ui.card(c, accent)
-        val scIn = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-        if (sessList.isEmpty()) {
-            scIn.addView(Ui.tv(c, "Belum ada sesi tercatat. Buka game melalui Game Space untuk merekam durasi, suhu puncak, dan FPS.", 11f, Pal.DIM).apply {
-                setPadding(Ui.dp(c, 16), Ui.dp(c, 14), Ui.dp(c, 16), Ui.dp(c, 14))
-            })
-        } else {
-            sessList.forEachIndexed { i, s ->
-                val r = Ui.vbox(c, 16, 11, 16, 11)
-                val top = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
-                top.addView(Ui.tv(c, s.name, 13f, Color.WHITE, bold = true).apply {
-                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-                }, Ui.lp(0, -2, 1f))
-                if (s.ts > 0L) top.addView(Ui.tv(c, dfTime.format(java.util.Date(s.ts)), 9.5f, Pal.DIM, mono = true))
-                r.addView(top)
-                val parts = ArrayList<String>()
-                parts.add(Play.dur(s.secs))
-                if (s.maxT > 0f) parts.add(String.format(Locale.US, "puncak %.1f°C", s.maxT))
-                if (s.bat > 0) parts.add("baterai -" + s.bat + "%")
-                if (s.fps > 0) parts.add("rata " + s.fps + " fps")
-                r.addView(Ui.tv(c, parts.joinToString("  ·  "), 10f, Pal.SOFT, mono = true).apply { setPadding(0, Ui.dp(c, 3), 0, 0) })
-                scIn.addView(r, Ui.lp(-1, -2))
-                if (i < sessList.size - 1) scIn.addView(View(c).apply { setBackgroundColor(Pal.LINE) }, Ui.lp(-1, 1))
-            }
-            val clr = Ui.tv(c, "BERSIHKAN LOG SESI", 10f, accent, bold = true, mono = true, spacing = 0.1f).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 12))
-                setOnClickListener {
-                    Sess.clear(c)
-                    refresh()
-                }
-            }
-            scIn.addView(View(c).apply { setBackgroundColor(Pal.LINE) }, Ui.lp(-1, 1))
-            scIn.addView(clr, Ui.lp(-1, -2))
-        }
-        sc.addView(scIn)
-        body.addView(sc, Ui.lp(-1, -2))
     }
 
     private fun statTile(label: String, value: String): View {
-        val card = Ui.card(c, accent, tilt = true)
-        val t = Ui.vbox(c, 13, 12, 13, 12)
-        t.addView(Ui.tv(c, label, 9f, Pal.DIM, bold = true, mono = true, spacing = 0.12f))
-        t.addView(Ui.tv(c, value, 18f, Color.WHITE, bold = true).apply { setPadding(0, Ui.dp(c, 4), 0, 0) })
-        card.addView(t)
-        return card
+        val t = Ui.vbox(c, 12, 12, 12, 12)
+        t.background = Ui.rr(c, Pal.CARD, Pal.LINE, 16)
+        t.addView(Ui.tv(c, label, 9f, Pal.DIM, mono = true, spacing = 0.12f))
+        t.addView(Ui.tv(c, value, 17f, Color.WHITE, bold = true).apply { setPadding(0, Ui.dp(c, 4), 0, 0) })
+        return t
     }
 
     private fun badgeTile(b: Rank.Badge): View {
@@ -346,19 +290,14 @@ class PlayerPage(private val c: Context, private val accent: Int) {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(c, 10), Ui.dp(c, 10), Ui.dp(c, 10), Ui.dp(c, 10))
-            background = Ui.chamfer(
-                c,
-                if (b.on) Pal.alpha(accent, 42) else Pal.CARD,
-                if (b.on) accent else Pal.LINE,
-                10
-            )
+            background = Ui.rr(c, if (b.on) Pal.alpha(accent, 40) else Pal.CARD, if (b.on) accent else Pal.LINE, 16)
         }
         t.addView(BadgeView(c, accent, b.glyph, b.on))
         val col = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(Ui.dp(c, 10), 0, 0, 0)
         }
-        col.addView(Ui.tv(c, b.title, 10.5f, if (b.on) Color.WHITE else Pal.DIM, bold = true, mono = true))
+        col.addView(Ui.tv(c, b.title, 11f, if (b.on) Color.WHITE else Pal.DIM, bold = true, mono = true))
         col.addView(Ui.tv(c, b.desc, 9f, Pal.DIM).apply { setPadding(0, Ui.dp(c, 2), 0, 0) })
         t.addView(col, Ui.lp(0, -2, 1f))
         return t
@@ -368,5 +307,5 @@ class PlayerPage(private val c: Context, private val accent: Int) {
     private fun labelOf(pkg: String): String = try {
         val pm = c.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-    } catch (_: Throwable) { pkg }
+    } catch (e: Throwable) { pkg }
 }

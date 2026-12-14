@@ -8,12 +8,10 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Shader
-import android.os.BatteryManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -24,7 +22,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
-// Grafik garis halus dengan area gradien neon. Menyimpan 60 titik terakhir.
+// Grafik garis halus dengan area gradien. Menyimpan 60 titik terakhir.
 class Spark(c: Context, private val color: Int) : View(c) {
     private val d = c.resources.displayMetrics.density
     private val cap = 60
@@ -33,16 +31,13 @@ class Spark(c: Context, private val color: Int) : View(c) {
         style = Paint.Style.STROKE; strokeWidth = 2.2f * d
         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
     }
-    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = 5.5f * d
-        strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
-    }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val grid = Paint().apply { strokeWidth = d }
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val area = Path()
 
+    // Skala tetap (lo..hi) bila auto = false; bila auto = true skala mengikuti data dengan rentang minimal minSpan.
     var lo = 0f
     var hi = 100f
     var auto = false
@@ -60,7 +55,7 @@ class Spark(c: Context, private val color: Int) : View(c) {
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         fill.shader = LinearGradient(
-            0f, 0f, 0f, h.toFloat(), Pal.alpha(color, 120), Pal.alpha(color, 0), Shader.TileMode.CLAMP
+            0f, 0f, 0f, h.toFloat(), Pal.alpha(color, 110), Pal.alpha(color, 0), Shader.TileMode.CLAMP
         )
     }
 
@@ -105,20 +100,18 @@ class Spark(c: Context, private val color: Int) : View(c) {
         area.lineTo(w - (n - 1) * step, h)
         area.close()
         cv.drawPath(area, fill)
-        glow.color = Pal.alpha(color, 55)
-        cv.drawPath(path, glow)
         line.color = color
         cv.drawPath(path, line)
 
         val ly = h - pad - ((v[n - 1] - a) / (b - a)).coerceIn(0f, 1f) * (h - 2f * pad)
-        dot.color = Pal.alpha(color, 75)
-        cv.drawCircle(w, ly, 7.5f * d, dot)
+        dot.color = Pal.alpha(color, 60)
+        cv.drawCircle(w, ly, 7f * d, dot)
         dot.color = Color.WHITE
-        cv.drawCircle(w, ly, 3.2f * d, dot)
+        cv.drawCircle(w, ly, 3f * d, dot)
     }
 }
 
-// Saran pintar berbasis aturan dari kondisi nyata perangkat.
+// Saran pintar berbasis aturan dari kondisi nyata perangkat. Tingkat: 0 normal, 1 perhatian, 2 bahaya.
 object Insight {
     class Tip(val level: Int, val text: String)
 
@@ -140,11 +133,11 @@ object Insight {
         if (raw > 0) {
             val t = raw / 10f
             if (t >= 43f) out.add(Tip(2, String.format(Locale.US, "Suhu %.1f°C tinggi. Pilih profil HEMAT dan istirahatkan HP.", t)))
-            else if (t >= 38f) out.add(Tip(1, String.format(Locale.US, "Suhu %.1f°C mulai hangat. Hindari X-MODE terlalu lama.", t)))
+            else if (t >= 38f) out.add(Tip(1, String.format(Locale.US, "Suhu %.1f°C mulai hangat. Hindari TURBO terlalu lama.", t)))
         }
         if (lvl >= 0 && scl > 0) {
             val pct = lvl * 100 / scl
-            if (!plug && pct < 20) out.add(Tip(1, "Baterai $pct%. Profil X-MODE boros; colok charger atau pakai HEMAT."))
+            if (!plug && pct < 20) out.add(Tip(1, "Baterai $pct%. Profil TURBO boros; colok charger atau pakai HEMAT."))
         }
 
         val st = Dev.storage()
@@ -153,12 +146,12 @@ object Insight {
         }
         if (!GS.enabled(c)) out.add(Tip(1, "Game Space otomatis mati. Aktifkan di Setelan agar overlay muncul sendiri."))
 
-        if (out.isEmpty()) out.add(Tip(0, "Semua sistem prima. Perangkat siap tempur di X-MODE."))
+        if (out.isEmpty()) out.add(Tip(0, "Semua normal. Perangkat siap dipakai bermain."))
         return out
     }
 }
 
-// Halaman MONITOR 3D ROG: CPU Per-Core 3D Matrix + grafik live RAM, CPU, suhu, jaringan, baterai + saran taktikal.
+// Halaman MONITOR: grafik live RAM, CPU, suhu, ping, baterai + saran pintar + laporan sesi.
 class MonitorPage(private val c: Context, private val accent: Int) {
     private class Card(val value: TextView, val sub: TextView, val spark: Spark, val stat: TextView)
 
@@ -169,13 +162,11 @@ class MonitorPage(private val c: Context, private val accent: Int) {
 
     private val cardHolders = ArrayList<Triple<String, Int, Card>>()
 
-    private val ramC = makeCard("RAM TERPAKAI", Pal.mix(accent, Pal.CYAN, 0.55f), 0f, 100f, false)
-    private val cpuC = makeCard("CPU CLOCK PUNCAK", Pal.mix(accent, Color.parseColor("#A36BFF"), 0.65f), 0f, 3600f, true)
-    private val tmpC = makeCard("SUHU & THERMAL", Pal.AMBER, 20f, 50f, false)
+    private val ramC = makeCard("RAM TERPAKAI", Pal.mix(accent, Color.parseColor("#4B91F1"), 0.7f), 0f, 100f, false)
+    private val cpuC = makeCard("CPU CLOCK", Pal.mix(accent, Color.parseColor("#A47AF5"), 0.7f), 0f, 3500f, true)
+    private val tmpC = makeCard("SUHU BATERAI", Pal.AMBER, 20f, 50f, false)
     private val pngC = makeCard("NETWORK LATENCY", Pal.GREEN, 0f, 200f, true)
-    private val batC = makeCard("DAYA BATERAI", Pal.mix(accent, Pal.GREEN, 0.5f), 0f, 100f, false)
-    private val cpuMatrix = CpuCoreMatrixView(c, accent)
-    private lateinit var cpuMatrixSub: TextView
+    private val batC = makeCard("BATERAI", Pal.mix(accent, Pal.GREEN, 0.5f), 0f, 100f, false)
     private val tipBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
     private val sessBox = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
 
@@ -209,42 +200,25 @@ class MonitorPage(private val c: Context, private val accent: Int) {
 
     private fun build(): View {
         val body = Ui.vbox(c, 16, 8, 16, 28)
-        body.addView(Ui.tv(c, "MONITOR TELEMETRY", 22f, Color.WHITE, bold = true, spacing = 0.08f))
-        body.addView(Ui.tv(c, "Kokpit hardware real-time · CPU core matrix & sensor langsung", 11.5f, Pal.DIM).apply {
-            setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 14))
-        })
+        body.addView(Ui.tv(c, "MONITOR", 22f, Color.WHITE, bold = true, spacing = 0.08f))
+        body.addView(Ui.tv(c, "Pantau perangkatmu secara langsung", 12f, Pal.DIM).apply { setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 14)) })
 
-        // Saran taktikal
-        val tipCard = Ui.card(c, accent, tilt = true)
-        val tipInner = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        // saran pintar
+        val tipCard = Ui.card(c)
         val tipHead = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(Ui.dp(c, 16), Ui.dp(c, 14), Ui.dp(c, 16), Ui.dp(c, 4))
         }
-        tipHead.addView(Ui.tv(c, "TACTICAL ADVISOR", 10f, Pal.DIM, bold = true, mono = true, spacing = 0.15f), Ui.lp(0, -2, 1f))
-        tipHead.addView(Ui.tv(c, "● LIVE", 9f, accent, bold = true, mono = true, spacing = 0.2f))
-        tipInner.addView(tipHead, Ui.lp(-1, -2))
+        tipHead.addView(Ui.tv(c, "SARAN PINTAR", 10f, Pal.DIM, mono = true, spacing = 0.15f), Ui.lp(0, -2, 1f))
+        tipHead.addView(Ui.tv(c, "LIVE", 9f, accent, bold = true, mono = true, spacing = 0.2f))
+        tipCard.addView(tipHead, Ui.lp(-1, -2))
         tipBox.setPadding(Ui.dp(c, 16), Ui.dp(c, 4), Ui.dp(c, 16), Ui.dp(c, 14))
-        tipInner.addView(tipBox, Ui.lp(-1, -2))
-        tipCard.addView(tipInner)
+        tipCard.addView(tipBox, Ui.lp(-1, -2))
         body.addView(tipCard, Ui.lp(-1, -2))
 
-        // CPU Per-Core 3D Isometric Matrix
-        val matrixCard = Ui.card(c, accent)
-        val matrixInner = Ui.vbox(c, 14, 13, 14, 12)
-        val mHead = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        mHead.addView(Ui.tv(c, "CPU CORE MATRIX (3D)", 10f, Pal.DIM, bold = true, mono = true, spacing = 0.14f), Ui.lp(0, -2, 1f))
-        cpuMatrixSub = Ui.tv(c, "MEMINDAI...", 9.5f, accent, bold = true, mono = true)
-        mHead.addView(cpuMatrixSub)
-        matrixInner.addView(mHead, Ui.lp(-1, -2))
-        matrixInner.addView(cpuMatrix, Ui.lp(-1, -2).apply { topMargin = Ui.dp(c, 8) })
-        matrixCard.addView(matrixInner)
-        body.addView(matrixCard, Ui.lp(-1, -2).apply { topMargin = Ui.dp(c, 10) })
-
         for ((label, col, card) in cardHolders) {
-            val box = Ui.card(c, col)
-            val inner = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+            val box = Ui.card(c)
             val top = LinearLayout(c).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -252,20 +226,19 @@ class MonitorPage(private val c: Context, private val accent: Int) {
             }
             val dotV = View(c).apply { background = Ui.rr(c, col, 0, 5) }
             top.addView(dotV, Ui.lp(Ui.dp(c, 8), Ui.dp(c, 8)).apply { rightMargin = Ui.dp(c, 8) })
-            top.addView(Ui.tv(c, label, 10f, Pal.DIM, bold = true, mono = true, spacing = 0.14f), Ui.lp(0, -2, 1f))
+            top.addView(Ui.tv(c, label, 10f, Pal.DIM, mono = true, spacing = 0.15f), Ui.lp(0, -2, 1f))
             top.addView(card.value)
-            inner.addView(top, Ui.lp(-1, -2))
-            inner.addView(card.sub.apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 2), Ui.dp(c, 16), 0) }, Ui.lp(-1, -2))
-            inner.addView(card.spark, Ui.lp(-1, Ui.dp(c, 72)).apply {
+            box.addView(top, Ui.lp(-1, -2))
+            box.addView(card.sub.apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 2), Ui.dp(c, 16), 0) }, Ui.lp(-1, -2))
+            box.addView(card.spark, Ui.lp(-1, Ui.dp(c, 70)).apply {
                 setMargins(Ui.dp(c, 6), Ui.dp(c, 8), Ui.dp(c, 6), 0)
             })
-            inner.addView(card.stat.apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 4), Ui.dp(c, 16), Ui.dp(c, 12)) }, Ui.lp(-1, -2))
-            box.addView(inner)
+            box.addView(card.stat.apply { setPadding(Ui.dp(c, 16), Ui.dp(c, 4), Ui.dp(c, 16), Ui.dp(c, 12)) }, Ui.lp(-1, -2))
             body.addView(box, Ui.lp(-1, -2).apply { topMargin = Ui.dp(c, 10) })
         }
 
-        body.addView(Ui.head(c, "SESI TERAKHIR", accent))
-        val sc = Ui.card(c, accent)
+        body.addView(Ui.head(c, "SESI TERAKHIR"))
+        val sc = Ui.card(c)
         sc.addView(sessBox, Ui.lp(-1, -2))
         body.addView(sc, Ui.lp(-1, -2))
 
@@ -293,17 +266,6 @@ class MonitorPage(private val c: Context, private val accent: Int) {
         card.stat.text = String.format(Locale.US, "MIN %.0f  ·  RATA %.0f  ·  MAKS %.0f %s", mn, av, mx, unit)
     }
 
-    private fun thermalLabel(s: Int?): String = when (s) {
-        null -> ""
-        0 -> "Thermal: Normal"
-        1 -> "Thermal: Ringan"
-        2 -> "Thermal: Sedang"
-        3 -> "Thermal: Tinggi"
-        4 -> "Thermal: Kritis"
-        5, 6 -> "Thermal: Darurat"
-        else -> "Thermal: $s"
-    }
-
     @Suppress("DEPRECATION")
     private fun sample() {
         n++
@@ -317,18 +279,12 @@ class MonitorPage(private val c: Context, private val accent: Int) {
 
         val b = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val raw = b?.getIntExtra("temperature", 0) ?: 0
-        val thermalStatus = if (Build.VERSION.SDK_INT >= 29) try {
-            (c.getSystemService(Context.POWER_SERVICE) as PowerManager).currentThermalStatus
-        } catch (_: Throwable) { null } else null
-
         if (raw > 0) {
             val t = raw / 10f
             tmpC.spark.push(t)
             tmpC.value.text = String.format(Locale.US, "%.1f°C", t)
             tmpC.value.setTextColor(if (t >= 43f) Pal.BAD else if (t >= 38f) Pal.AMBER else Color.WHITE)
-            val thStr = thermalLabel(thermalStatus)
-            val stateStr = if (t >= 43f) "Terlalu panas" else if (t >= 38f) "Hangat" else "Normal"
-            tmpC.sub.text = if (thStr.isNotEmpty()) "$stateStr · $thStr" else stateStr
+            tmpC.sub.text = if (t >= 43f) "Terlalu panas" else if (t >= 38f) "Hangat" else "Normal"
             stat(tmpC, "°C")
         } else {
             tmpC.value.text = "--"
@@ -339,60 +295,44 @@ class MonitorPage(private val c: Context, private val accent: Int) {
         val scl = b?.getIntExtra("scale", 100) ?: 100
         val plug = (b?.getIntExtra("plugged", 0) ?: 0) != 0
         val volt = b?.getIntExtra("voltage", 0) ?: 0
-        val currentMa = try {
-            val bm = c.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-            val cur = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-            if (cur == Int.MIN_VALUE || cur == 0) null else if (kotlin.math.abs(cur) > 20000) cur / 1000 else cur
-        } catch (_: Throwable) { null }
-
         if (lvl >= 0 && scl > 0) {
             val pct = lvl * 100 / scl
             batC.spark.push(pct.toFloat())
             batC.value.text = "$pct%"
-            batC.sub.text = buildString {
-                append(if (plug) "Mengisi" else "Baterai")
-                if (volt > 0) append(String.format(Locale.US, " · %.2fV", volt / 1000f))
-                if (currentMa != null) append(" · ${currentMa}mA")
-            }
+            batC.sub.text = (if (plug) "Mengisi" else "Memakai baterai") +
+                (if (volt > 0) String.format(Locale.US, "  ·  %.2f V", volt / 1000f) else "")
             stat(batC, "%")
         } else {
             batC.value.text = "--"
             batC.sub.text = "Tidak terbaca"
         }
 
-        if (n % 2 == 1 && busy.compareAndSet(false, true)) {
+        if (n % 3 == 1 && busy.compareAndSet(false, true)) {
             thread {
                 try {
-                    val ms = if (n % 3 == 1) Act.ping().toIntOrNull() else null
-                    val netDesc = if (n % 3 == 1) Net.summary(c) else null
-                    val cores = Cpu.coresMhz()
-                    val cpu = cores?.first?.maxOrNull() ?: Cpu.maxMhz()
+                    val ms = Act.ping().toIntOrNull()
+                    val cpu = Cpu.maxMhz()
                     ui.post {
-                        if (!running) return@post
-                        if (ms != null) {
-                            pngC.spark.push(ms.toFloat())
-                            pngC.value.text = "$ms ms"
-                            pngC.value.setTextColor(if (ms < 60) Color.WHITE else if (ms < 120) Pal.AMBER else Pal.BAD)
-                            pngC.sub.text = "${netDesc ?: ""} · TCP ke 1.1.1.1:53"
-                            stat(pngC, "ms")
-                        } else if (n % 3 == 1) {
-                            pngC.value.text = "--"
-                            pngC.sub.text = netDesc ?: "Tidak ada koneksi"
-                        }
-                        if (cores != null) {
-                            cpuMatrix.update(cores.first, cores.second)
-                            cpuMatrixSub.text = "${cores.first.size} CORES LIVE"
-                        } else {
-                            cpuMatrixSub.text = "BUTUH SHIZUKU"
-                        }
-                        if (cpu != null && cpu > 0) {
-                            cpuC.spark.push(cpu.toFloat())
-                            cpuC.value.text = String.format(Locale.US, "%.2f GHz", cpu / 1000f)
-                            cpuC.sub.text = "frekuensi inti tertinggi · bukan utilisasi CPU"
-                            stat(cpuC, "MHz")
-                        } else {
-                            cpuC.value.text = "--"
-                            cpuC.sub.text = "Tidak didukung HP ini (butuh Shizuku)"
+                        if (running) {
+                            if (ms != null) {
+                                pngC.spark.push(ms.toFloat())
+                                pngC.value.text = "$ms ms"
+                                pngC.value.setTextColor(if (ms < 60) Color.WHITE else if (ms < 120) Pal.AMBER else Pal.BAD)
+                                pngC.sub.text = "TCP ke 1.1.1.1:53 · bukan ping server game"
+                                stat(pngC, "ms")
+                            } else {
+                                pngC.value.text = "--"
+                                pngC.sub.text = "Tidak ada koneksi"
+                            }
+                            if (cpu != null) {
+                                cpuC.spark.push(cpu.toFloat())
+                                cpuC.value.text = String.format(Locale.US, "%.2f GHz", cpu / 1000f)
+                                cpuC.sub.text = "frekuensi inti tertinggi · bukan utilisasi CPU"
+                                stat(cpuC, "MHz")
+                            } else {
+                                cpuC.value.text = "--"
+                                cpuC.sub.text = "Tidak didukung HP ini (butuh Shizuku)"
+                            }
                         }
                     }
                 } finally {
@@ -422,7 +362,7 @@ class MonitorPage(private val c: Context, private val accent: Int) {
 
     private fun renderSessions() {
         sessBox.removeAllViews()
-        val list = Sess.list(c).take(6)
+        val list = Sess.list(c).take(5)
         if (list.isEmpty()) {
             sessBox.addView(Ui.tv(c, "Belum ada sesi. Mainkan game lewat Game Space dan laporannya muncul di sini.", 11f, Pal.DIM).apply {
                 setPadding(Ui.dp(c, 16), Ui.dp(c, 14), Ui.dp(c, 16), Ui.dp(c, 14))

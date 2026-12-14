@@ -11,26 +11,6 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Unpack ZIP if present and locate project root
-        run: |
-          if [ ! -f "app/src/main/AndroidManifest.xml" ]; then
-            ZIP=$(ls *.zip 2>/dev/null | head -n 1)
-            if [ -n "$ZIP" ]; then
-              echo "Extracting $ZIP..."
-              unzip -o "$ZIP"
-            fi
-          fi
-          if [ ! -f "app/src/main/AndroidManifest.xml" ]; then
-            SUB=$(find . -maxdepth 3 -path "*/app/src/main/AndroidManifest.xml" | head -n 1)
-            if [ -n "$SUB" ]; then
-              DIR=$(dirname "$(dirname "$(dirname "$(dirname "$SUB")")")")
-              echo "Moving project files from $DIR to workspace root..."
-              cp -rf "$DIR"/. .
-            fi
-          fi
-          ls -la
-          ls -la app/ || true
-
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
@@ -43,7 +23,7 @@ jobs:
           gradle-version: "8.7"
 
       - name: Build debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

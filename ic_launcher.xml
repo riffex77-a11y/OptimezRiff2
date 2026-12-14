@@ -1,25 +1,14 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="96dp" android:height="96dp"
     android:viewportWidth="96" android:viewportHeight="96">
-    <!-- Obsidian Armor Outer Chassis -->
-    <path android:fillColor="#06080D"
-        android:pathData="M24,6 H78 L90,18 V72 L72,90 H18 L6,78 V24 Z" />
-    <!-- Metallic Bevel Rim -->
-    <path android:fillColor="#00000000" android:strokeColor="#3A4559" android:strokeWidth="2.5"
-        android:pathData="M24,8 H77 L88,19 V71 L71,88 H19 L8,77 V24 Z" />
-    <!-- Crimson Energy Core Plate -->
-    <path android:fillColor="#FF1E42"
-        android:pathData="M28,18 H72 L78,24 V68 L68,78 H24 L18,72 V28 Z" />
-    <!-- 3D Inner Shadow -->
-    <path android:fillColor="#99091322"
-        android:pathData="M28,18 H72 L78,24 V30 L68,24 H28 L22,30 V70 L18,72 V28 Z" />
-    <!-- Razor R Emblem -->
-    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
-        android:pathData="M31,28 H56 Q68,28 68,40.5 Q68,49.5 59,53 L69,68 H56.5 L48,54.5 H42 V68 H31 Z M42,37 V46 H54.5 Q57,46 57,41.5 Q57,37 54.5,37 Z" />
-    <!-- Cyber Blade Slash -->
-    <path android:fillColor="#06080D"
-        android:pathData="M36,57 L74,57 L71,61 L33,61 Z" />
-    <!-- Top Accent Corner Pip -->
-    <path android:fillColor="#FF5270"
-        android:pathData="M70,12 L84,12 L84,26 L80,22 L80,16 L74,16 Z" />
+    <path android:fillColor="#0B0B0D"
+        android:pathData="M48,0 A48,48 0 1,0 48,96 A48,48 0 1,0 48,0 Z" />
+    <group android:translateX="24" android:translateY="24">
+        <path android:fillColor="#E02B2B"
+            android:pathData="M8,0 H40 Q48,0 48,8 V40 Q48,48 40,48 H8 Q0,48 0,40 V8 Q0,0 8,0 Z" />
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M14,10 H30 Q38,10 38,18.5 Q38,25 32,27 L39,38 H30 L24,28 H21 V38 H14 Z M21,16 V22 H29.5 Q31,22 31,19 Q31,16 29.5,16 Z" />
+        <path android:fillColor="#E02B2B"
+            android:pathData="M22,31 L39,31 L39,33.5 L21,33.5 Z" />
+    </group>
 </vector>
