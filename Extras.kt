@@ -83,12 +83,9 @@ object Cpu {
 
     fun maxMhz(): Int? {
         var best = 0
-        // Jangan mengasumsikan jumlah core maksimal 12; beberapa SoC modern memiliki lebih banyak.
-        val cpuRoot = java.io.File("/sys/devices/system/cpu")
-        val cores = cpuRoot.listFiles()?.filter { it.isDirectory && it.name.matches(Regex("cpu\\d+")) }.orEmpty()
-        for (core in cores) {
+        for (i in 0..11) {
             try {
-                val v = java.io.File(core, "cpufreq/scaling_cur_freq").readText().trim().toInt()
+                val v = java.io.File("/sys/devices/system/cpu/cpu$i/cpufreq/scaling_cur_freq").readText().trim().toInt()
                 if (v > best) best = v
             } catch (e: Throwable) {}
         }
@@ -143,7 +140,6 @@ object Play {
     @Synchronized
     fun add(c: android.content.Context, pkg: String, secs: Long) {
         if (secs <= 0L) return
-        Store.setStr(c, "life_secs", ((Store.str(c, "life_secs").toLongOrNull() ?: 0L) + secs).toString())
         val d = day(0)
         val lines = Store.str(c, "playlog").split("\n").filter { it.isNotBlank() }.toMutableList()
         var found = false

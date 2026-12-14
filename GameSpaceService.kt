@@ -72,10 +72,6 @@ class GameSpaceService : Service() {
     private var curGame: String? = null
     private var curName = ""
     private var sessionStart = 0L
-    private var sessMaxT = 0f
-    private var sessBat0 = -1
-    private var sessFpsSum = 0L
-    private var sessFpsN = 0
     private var lastBoostPkg = ""
     private var lastBoostAt = 0L
     private var lastPing = "--"
@@ -136,11 +132,9 @@ class GameSpaceService : Service() {
     private var appliedDnd = false
     private var appliedHeads = false
     private var lastBr = 0L
-    private var guardAt = 0L
 
     private val tick = object : Runnable {
         override fun run() {
-            guard()
             updateStats()
             ui.postDelayed(this, 2000)
         }
@@ -180,7 +174,6 @@ class GameSpaceService : Service() {
     }
 
     private fun applyFps(f: Int?) {
-        if (f != null && curGame != null) { sessFpsSum += f; sessFpsN++ }
         lastFps = f?.toString() ?: "--"
         fpsTv?.text = lastFps
         renderHud()
@@ -302,11 +295,7 @@ class GameSpaceService : Service() {
         fpsThread?.quitSafely()
         ui.removeCallbacksAndMessages(null)
         flushPlay()
-        if (curGame != null) {
-            curGame?.let { g -> try { saveSession(g) } catch (e: Throwable) {} }
-            restoreEnv()
-            Prof.end(this)
-        }
+        if (curGame != null) restoreEnv()
         curGame = null
         panel?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
         bubble?.let { try { wm.removeView(it) } catch (e: Throwable) {} }
@@ -467,16 +456,6 @@ class GameSpaceService : Service() {
         curName = labelOf(pkg)
         sessionStart = System.currentTimeMillis()
         flushAt = sessionStart
-        val bn = batNow()
-        sessBat0 = bn.first
-        sessMaxT = bn.second
-        sessFpsSum = 0L
-        sessFpsN = 0
-        val gp = Prof.forGame(this, pkg)
-        if (gp in 0..3) {
-            Prof.begin(this, gp)
-            Store.log(this, "PROFIL " + Prof.names[gp] + " " + curName)
-        }
         topOff = 0
         transCount = 0
         offCount = 0
@@ -499,8 +478,6 @@ class GameSpaceService : Service() {
     private fun exit(silent: Boolean = false) {
         flushPlay()
         val mins = (System.currentTimeMillis() - sessionStart) / 60000
-        curGame?.let { g -> try { saveSession(g) } catch (e: Throwable) {} }
-        Prof.end(this)
         curGame = null
         topOff = 0
         transCount = 0
@@ -510,7 +487,7 @@ class GameSpaceService : Service() {
         ui.removeCallbacks(tick)
         notif(idleText())
         lastFps = "--"
-        if (!silent) toast(String.format(Locale.US, "Game Space ditutup. Sesi %d menit  •  suhu puncak %.0f°C", mins, sessMaxT))
+        if (!silent) toast("Game Space ditutup. Sesi $mins menit")
         // Jaring pengaman: bila ada overlay yang tertinggal karena balapan, bersihkan lagi sesaat kemudian.
         ui.postDelayed({ if (alive && curGame == null) purgeOverlays() }, 600)
     }
@@ -549,26 +526,6 @@ class GameSpaceService : Service() {
         val now = System.currentTimeMillis()
         val secs = (now - flushAt) / 1000
         if (secs > 0L) { Play.add(this, g, secs); flushAt = now }
-        val bt = batNow().second
-        if (bt > sessMaxT) sessMaxT = bt
-    }
-
-    // Baca baterai: (persen, suhu C). Persen -1 bila tidak terbaca.
-    private fun batNow(): Pair<Int, Float> {
-        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val lvl = b?.getIntExtra("level", -1) ?: -1
-        val sc = b?.getIntExtra("scale", 100) ?: 100
-        val t = (b?.getIntExtra("temperature", 0) ?: 0) / 10f
-        return Pair(if (lvl >= 0 && sc > 0) lvl * 100 / sc else -1, t)
-    }
-
-    private fun saveSession(g: String) {
-        val secs = (System.currentTimeMillis() - sessionStart) / 1000
-        val now = batNow()
-        if (now.second > sessMaxT) sessMaxT = now.second
-        val drop = if (sessBat0 >= 0 && now.first >= 0) sessBat0 - now.first else 0
-        val fps = if (sessFpsN > 0) (sessFpsSum / sessFpsN).toInt() else 0
-        Sess.save(this, g, curName, secs, drop.coerceAtLeast(0), sessMaxT, fps)
     }
 
     private fun removeBanner() {
@@ -626,9 +583,7 @@ class GameSpaceService : Service() {
         lastBoostAt = now
         if (!Sh.ready()) return
         thread {
-            val gp = Prof.forGame(this, pkg)
-            val mode = if (gp in 0..3) Prof.mode[gp] else Store.int(this, "mode", 1)
-            val r = Act.clean(this, mode, setOf(pkg))
+            val r = Act.clean(this, Store.int(this, "mode", 1), setOf(pkg))
             Act.gameMode(pkg)
             Store.log(this, "AUTO-BOOST $curName")
             if (r != null) toast("Game Space: RAM ${r.first} → ${r.second} MB")
@@ -1073,38 +1028,24 @@ class GameSpaceService : Service() {
         return if (r > 61) r else 0
     }
 
-    // Profil game: satu sistem untuk aplikasi dan panel (HEMAT / SEIMBANG / PERFORMA / TURBO).
-    // Dipasang sekarang, disimpan sebagai profil game ini, dan dikembalikan otomatis saat keluar game.
-    private fun applyGameProf(pkg: String, idx: Int) {
-        info("Menerapkan profil ${Prof.names[idx]}...")
-        thread {
-            Prof.setForGame(this, pkg, idx)
-            Prof.begin(this, idx)
-            if (idx == 3 && maxHz() > 0) Act.hz(this, maxHz())
-            if (idx >= 1) Act.clean(this, Prof.mode[idx], setOf(pkg))
-            val gm = if (idx == 3) Act.gameMode(pkg) else Sh.ok("cmd game set --mode standard $pkg")
-            Store.log(this, "PROFIL ${Prof.names[idx]} $curName")
-            info("PROFIL ${Prof.names[idx]} aktif" + if (idx == 3 && !gm) " (Game Mode tidak didukung HP ini)" else "")
-        }
-    }
+    private val perfNames = listOf("STANDAR", "DINAMIS", "X-MODE")
+    private val perfDesc = listOf(
+        "Bawaan sistem. Hemat baterai, tanpa pembersihan RAM.",
+        "Boost ringan, sentuhan seimbang, refresh rate otomatis.",
+        "Boost penuh, sentuhan agresif, refresh rate tertinggi, Game Mode performa."
+    )
 
-    // Pelindung suhu + pencatat suhu puncak sesi. Jalan tiap 2 dtk selama game aktif, tanpa perlu panel dibuka.
-    private fun guard() {
-        val g = curGame ?: return
-        val t = batNow().second
-        if (t > sessMaxT) sessMaxT = t
-        if (!Store.bool(this, "g_guard", true) || t < 44f) return
-        val now = System.currentTimeMillis()
-        if (now - guardAt < 180_000L) return
-        guardAt = now
-        val gp = Prof.forGame(this, g)
-        val cur = (if (gp >= 0) gp else Store.int(this, "prof", 1)).coerceIn(0, 3)
-        if (cur >= 2 && Sh.ready()) {
-            Prof.begin(this, 1)
-            Store.log(this, "PELINDUNG SUHU " + String.format(Locale.US, "%.0f", t) + "C -> SEIMBANG")
-            showBanner(String.format(Locale.US, "BATERAI PANAS %.0f°C", t), "Profil diturunkan sementara ke SEIMBANG")
-        } else {
-            showBanner(String.format(Locale.US, "BATERAI PANAS %.0f°C", t), "Istirahatkan HP sebentar")
+    private fun applyPerf(pkg: String, idx: Int) {
+        info("Menerapkan ${perfNames[idx]}...")
+        thread {
+            Store.setInt(this, "xmode", idx)
+            Store.setInt(this, "mode", idx)
+            Act.touch(this, idx)
+            Act.hz(this, if (idx == 2) maxHz() else 0)
+            if (idx >= 1) Act.clean(this, idx, setOf(pkg))
+            val gm = if (idx == 2) Act.gameMode(pkg) else Sh.ok("cmd game set --mode standard $pkg")
+            Store.log(this, "PERF ${perfNames[idx]} $curName")
+            info("MODE ${perfNames[idx]} aktif" + if (idx == 2 && !gm) " (Game Mode tidak didukung HP ini)" else "")
         }
     }
 
@@ -1131,7 +1072,7 @@ class GameSpaceService : Service() {
                 free < 600 -> "RAM RENDAH, COBA BOOST"
                 else -> "AMAN"
             }
-            done(String.format(Locale.US, "TCP %dms (%d-%d)  %.1f°C  RAM %dMB  >>  %s", avg, mn, mx, t, free, verdict))
+            done(String.format(Locale.US, "PING %dms (%d-%d)  %.1f°C  RAM %dMB  >>  %s", avg, mn, mx, t, free, verdict))
         }
     }
 
@@ -1211,14 +1152,13 @@ class GameSpaceService : Service() {
         cpuTv = cpu
         body.addView(cpu)
 
-        // ---- Profil game (satu sistem dengan aplikasi) ----
-        body.addView(section("PROFIL GAME"))
+        // ---- Performance Mode ----
+        body.addView(section("PERFORMANCE MODE"))
         val perfRow = LinearLayout(this)
         perfRow.orientation = LinearLayout.HORIZONTAL
         val perfBtns = ArrayList<TextView>()
-        val gpCur = Prof.forGame(this, pkg)
-        val curMode = (if (gpCur >= 0) gpCur else Store.int(this, "prof", 1)).coerceIn(0, 3)
-        val perfDescTv = tv(Prof.desc[curMode], 10f, DIM, mono = true)
+        val curMode = Store.int(this, "xmode", 1).coerceIn(0, 2)
+        val perfDescTv = tv(perfDesc[curMode], 10f, DIM, mono = true)
         perfDescTv.setPadding(dp(4), dp(6), dp(4), 0)
         fun paintPerf(sel: Int) {
             perfBtns.forEachIndexed { i, b ->
@@ -1226,16 +1166,17 @@ class GameSpaceService : Service() {
                 b.setTextColor(if (on) Color.WHITE else DIM)
                 b.background = if (on) ch(Color.parseColor("#5C1414"), RED) else ch(TILE, LINE)
             }
-            perfDescTv.text = Prof.desc[sel]
+            perfDescTv.text = perfDesc[sel]
         }
-        Prof.names.forEachIndexed { i, n ->
-            val b = tv(n, 10f, DIM, bold = true, mono = true)
+        perfNames.forEachIndexed { i, n ->
+            val b = tv(n, 11f, DIM, bold = true, mono = true)
             b.gravity = Gravity.CENTER
+            b.letterSpacing = 0.08f
             b.setPadding(0, dp(12), 0, dp(12))
             b.setOnClickListener {
                 if (needSh()) return@setOnClickListener
                 paintPerf(i)
-                applyGameProf(pkg, i)
+                applyPerf(pkg, i)
             }
             perfBtns.add(b)
             perfRow.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
@@ -1263,7 +1204,6 @@ class GameSpaceService : Service() {
         val awakeT = toggleTile("☀", "LAYAR NYALA", "g_awake", false) { applyEnv() }
         val crossT = toggleTile("✛", "CROSSHAIR", "cross", false) { applyCross(it) }
         val hudT = toggleTile("▤", "HUD", "g_hud", false) { applyHud(it) }
-        val guardT = toggleTile("♨", "PELINDUNG SUHU", "g_guard", true) { }
         val filNames = listOf("OFF", "HANGAT", "DINGIN")
         val filT = Tile("◐", "FILTER") { t ->
             val nx = (Store.int(this, "g_filter", 0) + 1) % 3
@@ -1276,7 +1216,7 @@ class GameSpaceService : Service() {
 
         val cols = if (land) 3 else 4
         body.addView(section("TOGGLE CEPAT"))
-        body.addView(grid(listOf(dndT, popT, callT, gestT, awakeT, crossT, filT, hudT, guardT), cols))
+        body.addView(grid(listOf(dndT, popT, callT, gestT, awakeT, crossT, filT, hudT), cols))
 
         // ---- Alat ----
         val boostT = Tile("↯", "BOOST RAM") boost@{ t ->
