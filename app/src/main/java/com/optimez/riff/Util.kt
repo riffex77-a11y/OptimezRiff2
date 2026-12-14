@@ -262,9 +262,10 @@ object Act {
             }
         } else lines.add("Bersihkan RAM butuh Shizuku")
 
-        if (mode >= 2 && shOk) {
-            step(80, "Membersihkan cache")
-            if (trimCache()) lines.add("Cache aplikasi dibersihkan")
+        if (shOk) {
+            step(80, "Membersihkan cache sementara")
+            if (trimCache()) lines.add("Cache sementara aplikasi dibersihkan")
+            else lines.add("Pembersihan cache tidak didukung / gagal")
         }
         val hzv = Store.int(c, "hz", 0)
         if (hzv != 0 && shOk) {

@@ -28,6 +28,8 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.HorizontalScrollView
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -84,6 +86,11 @@ class MainActivity : Activity() {
     private lateinit var permShizuku: TextView
     private lateinit var countTv: TextView
     private lateinit var listHolder: LinearLayout
+    private lateinit var carouselHolder: LinearLayout
+    private var loadedGames: List<AppItem> = emptyList()
+    private var loadedIcons: List<Drawable?> = emptyList()
+    private lateinit var gameOptStatus: TextView
+    private lateinit var gameOptProgress: ProgressBar
 
     // record page
     private lateinit var recTv: TextView
@@ -509,7 +516,38 @@ class MainActivity : Activity() {
     // ================= PAGE: GAME =================
     private fun buildGamePage(): View {
         val body = vbox(16, 8, 16, 24)
-        body.addView(pageHeader("GAME SPACE", "Bubble muncul otomatis hanya saat game pilihanmu dibuka"))
+        body.addView(pageHeader("GAME SPACE", "Pilih game, lalu optimalkan perangkat sebelum bermain"))
+
+        body.addView(sectionHead("GAME PILIHAN"))
+        val carouselScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(0, 0, dp(2), 0)
+        }
+        carouselHolder = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(2), dp(8), dp(8))
+        }
+        carouselScroll.addView(carouselHolder, ViewGroup.LayoutParams(-2, -2))
+        body.addView(carouselScroll, lp(-1, -2))
+        val optCard = card().apply { setPadding(dp(15), dp(15), dp(15), dp(14)) }
+        optCard.addView(tv("OPTIMASI SEBELUM BERMAIN", 10f, DIM, bold = true, mono = true, spacing = 0.12f))
+        optCard.addView(tv("Bersihkan cache yang didukung, matikan skala animasi sistem, atur log buffer 64 KB, dan rapikan proses latar sesuai izin.", 11f, SOFT).apply {
+            setPadding(0, dp(7), 0, dp(12))
+        })
+        gameOptProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = ColorStateList.valueOf(RED)
+            visibility = View.GONE
+        }
+        optCard.addView(gameOptProgress, lp(-1, dp(5)))
+        gameOptStatus = tv("Siap mengoptimalkan perangkat.", 10f, DIM, mono = true).apply {
+            setPadding(0, dp(8), 0, dp(10))
+        }
+        optCard.addView(gameOptStatus)
+        optCard.addView(btn("OPTIMIZE NOW", true) { doGameOptimize() }, lp(-1, dp(46)))
+        body.addView(optCard, lp(-1, -2).apply { topMargin = dp(10) })
 
         gsSw = styledSwitch()   // tidak ditampilkan lagi; dipertahankan untuk logika lama
         val main = card().apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }
@@ -615,16 +653,116 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun renderGameCarousel() {
+        if (!::carouselHolder.isInitialized) return
+        carouselHolder.removeAllViews()
+        val chosen = loadedGames.withIndex().filter { it.value.pkg in selGames }
+        if (chosen.isEmpty()) {
+            val empty = card().apply { setPadding(dp(16), dp(18), dp(16), dp(18)) }
+            empty.addView(tv("Belum ada game dipilih", 13f, Color.WHITE, bold = true))
+            empty.addView(tv("Pilih game dari daftar aplikasi di bawah.", 11f, DIM).apply { setPadding(0, dp(5), 0, 0) })
+            carouselHolder.addView(empty, lp(dp(250), -2))
+            return
+        }
+        chosen.forEachIndexed { index, item ->
+            val app = item.value
+            val tile = card().apply {
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                isClickable = true
+                setOnClickListener {
+                    animate().scaleX(0.96f).scaleY(0.96f).setDuration(85).withEndAction {
+                        animate().scaleX(1f).scaleY(1f).setDuration(130).start()
+                        launchGame(app.pkg)
+                    }.start()
+                }
+            }
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val iv = ImageView(this).apply {
+                val drawable = loadedIcons.getOrNull(item.index)
+                if (drawable != null) setImageDrawable(drawable) else setImageResource(R.drawable.ic_logo)
+            }
+            head.addView(iv, lp(dp(48), dp(48)))
+            val info = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), 0, 0, 0)
+            }
+            info.addView(tv(app.name, 13f, Color.WHITE, bold = true).apply {
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            })
+            info.addView(tv("GAME ${index + 1}", 9f, RED, bold = true, mono = true))
+            head.addView(info, lp(0, -2, 1f))
+            tile.addView(head)
+            tile.addView(tv("Ketuk untuk membuka game", 10f, DIM).apply { setPadding(0, dp(13), 0, dp(10)) })
+            tile.addView(btn("MAINKAN SEKARANG", true) { launchGame(app.pkg) }, lp(-1, dp(38)))
+            carouselHolder.addView(tile, lp(dp(248), -2).apply { rightMargin = dp(10) })
+        }
+    }
+
+    private fun launchGame(pkg: String) {
+        try {
+            val launch = packageManager.getLaunchIntentForPackage(pkg)
+            if (launch == null) {
+                toast("Game tidak menyediakan tombol buka.")
+                return
+            }
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launch)
+        } catch (e: Throwable) {
+            toast("Tidak dapat membuka game: ${e.message ?: "error"}")
+        }
+    }
+
+    private fun doGameOptimize() {
+        if (boosting) {
+            toast("Optimasi sedang berjalan.")
+            return
+        }
+        if (!Sh.ready() && !Act.hasSecure(this)) {
+            toast("Aktifkan Shizuku atau izin WRITE_SECURE_SETTINGS terlebih dahulu.")
+            return
+        }
+        boosting = true
+        gameOptProgress.visibility = View.VISIBLE
+        gameOptProgress.progress = 0
+        gameOptStatus.text = "Menyiapkan optimasi..."
+        val mode = Store.int(this, "mode", 1)
+        thread {
+            val report = Act.boost(this, mode) { pct, label ->
+                runOnUiThread {
+                    if (::gameOptProgress.isInitialized) {
+                        gameOptProgress.progress = pct
+                        gameOptStatus.text = "$label • $pct%"
+                    }
+                }
+            }
+            Store.log(this, "GAME OPTIMIZE")
+            val result = report.lines.joinToString("\n") { "• $it" }
+            runOnUiThread {
+                boosting = false
+                gameOptProgress.progress = if (report.ok) 100 else 0
+                gameOptStatus.text = if (report.ok) "OPTIMASI SELESAI\n$result" else "OPTIMASI GAGAL\n$result"
+                toast(if (report.ok) "Optimasi selesai." else "Optimasi gagal. Periksa izin.")
+                renderHist()
+            }
+        }
+    }
+
     private fun updateCount() {
         countTv.text = "${selGames.size} game dipilih. Ketuk saklar untuk menambah / menghapus."
     }
 
     private fun fillGames(apps: List<AppItem>, icons: List<Drawable?>) {
+        loadedGames = apps
+        loadedIcons = icons
         if (!Store.bool(this, "g_init")) {
             selGames.addAll(apps.filter { it.isGame }.map { it.pkg })
             Store.setGames(this, selGames)
             Store.setBool(this, "g_init", true)
         }
+        renderGameCarousel()
         listHolder.removeAllViews()
         rowViews.clear()
         val games = apps.withIndex().filter { it.value.isGame }
@@ -673,6 +811,7 @@ class MainActivity : Activity() {
             if (sw.isChecked) selGames.add(a.pkg) else selGames.remove(a.pkg)
             Store.setGames(this, selGames)
             updateCount()
+            renderGameCarousel()
         }
         r.addView(sw)
         return r
