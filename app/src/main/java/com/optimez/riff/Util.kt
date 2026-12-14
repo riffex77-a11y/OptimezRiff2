@@ -70,6 +70,51 @@ object Store {
     }
 }
 
+
+/** Backup lokal preferensi OptimezRiff. */
+object PrefBackup {
+    private const val FORMAT = 1
+    private const val PREFS = "riff"
+    fun create(c: Context): String {
+        val values = org.json.JSONObject()
+        for ((key, value) in c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all) {
+            when (value) {
+                is String -> values.put(key, value)
+                is Boolean, is Int, is Long, is Float, is Double -> values.put(key, value)
+                is Set<*> -> values.put(key, org.json.JSONArray(value.filterIsInstance<String>()))
+            }
+        }
+        return org.json.JSONObject().put("format", FORMAT).put("application", c.packageName)
+            .put("createdAt", System.currentTimeMillis()).put("values", values).toString(2)
+    }
+    fun restore(c: Context, raw: String): Pair<Boolean, String> {
+        return try {
+        if (raw.length > 2_000_000) return Pair(false, "File backup terlalu besar.")
+        val root = org.json.JSONObject(raw)
+        if (root.optInt("format", -1) != FORMAT) return Pair(false, "Versi format backup tidak didukung.")
+        if (root.optString("application") != c.packageName) return Pair(false, "Backup bukan milik OptimezRiff.")
+        val values = root.optJSONObject("values") ?: return Pair(false, "Data backup tidak ditemukan.")
+        val editor = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear()
+        val keys = values.keys(); var count = 0
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (!key.matches(Regex("[A-Za-z0-9_.-]{1,180}"))) continue
+            when (val v = values.get(key)) {
+                is String -> editor.putString(key, v.take(100_000))
+                is Boolean -> editor.putBoolean(key, v)
+                is Int -> editor.putInt(key, v)
+                is Long -> editor.putLong(key, v)
+                is Double -> editor.putFloat(key, v.toFloat())
+                is org.json.JSONArray -> { val set = LinkedHashSet<String>(); for (i in 0 until v.length()) if (!v.isNull(i)) set.add(v.optString(i).take(500)); editor.putStringSet(key, set) }
+                else -> continue
+            }; count++
+        }
+        if (count == 0) return Pair(false, "Backup kosong atau tidak valid.")
+        if (!editor.commit()) Pair(false, "Gagal menyimpan data backup.") else Pair(true, "$count item preferensi berhasil dipulihkan.")
+        } catch (e: Throwable) { Pair(false, "File backup rusak atau tidak valid.") }
+    }
+}
+
 class BoostReport(
     val ok: Boolean,
     val lines: List<String>,

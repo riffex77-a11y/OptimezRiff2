@@ -1648,6 +1648,22 @@ class MainActivity : Activity() {
         startActivity(Intent.createChooser(send, "Bagikan laporan diagnostik"))
     }
 
+    private fun exportPreferencesBackup() {
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE); type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "OptimezRiff_Backup_${java.text.SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}.json")
+        }
+        startActivityForResult(i, 79)
+    }
+    private fun importPreferencesBackup() {
+        AlertDialog.Builder(this).setTitle("Pulihkan backup?")
+            .setMessage("Pemulihan akan mengganti preferensi dan data lokal OptimezRiff saat ini dengan isi file backup. Ekspor backup terbaru terlebih dahulu jika ingin menyimpannya.")
+            .setNegativeButton("BATAL", null).setPositiveButton("PILIH FILE") { _, _ ->
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "application/json" }
+                startActivityForResult(i, 80)
+            }.show()
+    }
+
     private fun confirmResetPreferences() {
         AlertDialog.Builder(this)
             .setTitle("Reset preferensi aplikasi?")
@@ -1729,11 +1745,16 @@ class MainActivity : Activity() {
         toolsCard.addView(tv("RESET PREFERENSI", 11f, Color.WHITE, bold = true, mono = true))
         toolsCard.addView(tv("Kembalikan warna dan preferensi tampilan ke bawaan tanpa menghapus game atau mengubah setelan sistem.", 10f, DIM).apply { setPadding(0, dp(5), 0, dp(10)) })
         toolsCard.addView(btn("RESET PREFERENSI APLIKASI", false) { confirmResetPreferences() }, lp(-1, dp(42)))
+        toolsCard.addView(View(this).apply { setBackgroundColor(LINE) }, lp(-1, dp(1)).apply { topMargin = dp(12); bottomMargin = dp(10) })
+        toolsCard.addView(tv("BACKUP & PEMULIHAN", 11f, Color.WHITE, bold = true, mono = true))
+        toolsCard.addView(tv("Simpan game pilihan, profil, preferensi, dan riwayat OptimezRiff ke file lokal. Backup bisa dipulihkan setelah instal ulang.", 10f, DIM).apply { setPadding(0, dp(5), 0, dp(10)) })
+        toolsCard.addView(btn("EKSPOR BACKUP", true) { exportPreferencesBackup() }, lp(-1, dp(42)))
+        toolsCard.addView(btn("PULIHKAN BACKUP", false) { importPreferencesBackup() }, lp(-1, dp(42)).apply { topMargin = dp(7) })
         body.addView(toolsCard, lp(-1, -2))
 
         body.addView(sectionHead("TENTANG"))
         val about = card().apply { setPadding(dp(16), dp(15), dp(16), dp(15)) }
-        about.addView(tv("OPTIMEZ RIFFEX7  ·  V12.0 TITAN", 12f, Color.WHITE, bold = true, mono = true))
+        about.addView(tv("OPTIMEZ RIFFEX7  ·  V13.0 ASCENDANT", 12f, Color.WHITE, bold = true, mono = true))
         about.addView(tv("Game Space independen dengan kontrol game, optimasi, HUD, dan alat sistem.", 11f, DIM).apply {
             setPadding(0, dp(7), 0, 0)
         })
@@ -2005,6 +2026,22 @@ class MainActivity : Activity() {
     override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
         super.onActivityResult(rc, res, data)
         if (res != RESULT_OK) return
+        if (rc == 79 || rc == 80) {
+            val uri = data?.data ?: return
+            thread {
+                val result = try {
+                    if (rc == 79) {
+                        val payload = PrefBackup.create(this); val stream = contentResolver.openOutputStream(uri)
+                        if (stream == null) Pair(false, "Tidak bisa membuat file backup.") else { stream.bufferedWriter().use { it.write(payload) }; Pair(true, "Backup berhasil disimpan.") }
+                    } else {
+                        val payload = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        if (payload == null) Pair(false, "File tidak dapat dibaca.") else PrefBackup.restore(this, payload)
+                    }
+                } catch (e: Throwable) { Pair(false, "Operasi backup gagal: ${e.message ?: "kesalahan file"}.") }
+                runOnUiThread { AlertDialog.Builder(this).setTitle(if (result.first) "Berhasil" else "Tidak berhasil").setMessage(result.second)
+                    .setPositiveButton("OK") { _, _ -> if (result.first && rc == 80) recreate() }.show() }
+            }; return
+        }
         if (rc == 78) {
             val pkg = data?.component?.packageName
             if (pkg != null) addGames(listOf(pkg)) else toast("Game tidak terbaca.")
