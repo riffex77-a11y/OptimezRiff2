@@ -84,8 +84,6 @@ class MainActivity : Activity() {
     private lateinit var countTv: TextView
     private lateinit var listHolder: LinearLayout
 
-    // record page
-    private lateinit var recBtn: TextView
 
     // terminal page
     private lateinit var termIn: EditText
@@ -131,17 +129,13 @@ class MainActivity : Activity() {
     private lateinit var carBody: View
     private lateinit var optBtn: OptimizeButton
     private lateinit var scoreRing: ScoreRing
-    private lateinit var weekBars: WeekBars
-    private lateinit var playTotal: TextView
-    private lateinit var playWeek: TextView
-    private lateinit var playTop: TextView
+    private lateinit var dragon: DragonOrb
     private lateinit var scoreTitle: TextView
     private lateinit var scoreSub: TextView
     private lateinit var scoreFactors: TextView
     private var scoreBase = -1
     private var scoreNow = -1
     private lateinit var optStatus: TextView
-    private val optRows = ArrayList<FeatureRow>()
     private lateinit var tFps: InfoTile
     private lateinit var tRam: InfoTile
     private lateinit var tTmp: InfoTile
@@ -174,7 +168,6 @@ class MainActivity : Activity() {
     private val tick = object : Runnable {
         override fun run() {
             refresh(); pingOnce()
-            if (curTab == 0) refreshRec()
             handler.postDelayed(this, 4000)
         }
     }
@@ -196,6 +189,7 @@ class MainActivity : Activity() {
     private val optReset = Runnable {
         if (!optimizing && ::optBtn.isInitialized) {
             optBtn.state = OptimizeButton.IDLE
+            if (::dragon.isInitialized) { dragon.state = DragonOrb.IDLE; dragon.target = 0f }
             optBtn.text = "OPTIMIZE NOW"
             optBtn.target = 0f
             optStatus.text = optIdleText()
@@ -473,7 +467,7 @@ class MainActivity : Activity() {
         tabLabels.forEachIndexed { k, t -> t.setTextColor(if (k == i) Color.WHITE else DIM) }
         tabIcons.forEachIndexed { k, t -> t.setTextColor(if (k == i) RED else DIM) }
         tabBars.forEachIndexed { k, b -> b.background = if (k == i) rr(RED, 0, 2) else null }
-        if (i == 0) { refreshRec(); refreshPerms() }
+        if (i == 0) refreshPerms()
         if (i == 2 && ::motionSw.isInitialized) motionSw.isChecked = Store.bool(this, "motion", true)
     }
 
@@ -488,10 +482,8 @@ class MainActivity : Activity() {
         body.addView(buildInfoGrid(), lp(-1, -2))
         body.addView(sectionHead("PENYETELAN"))
         body.addView(buildTuneCard(), lp(-1, -2))
-        body.addView(sectionHead("AKSES CEPAT"))
+        body.addView(sectionHead("ALAT"))
         body.addView(buildQuickCard(), lp(-1, -2))
-        body.addView(sectionHead("AKTIVITAS BERMAIN"))
-        body.addView(buildPlayCard(), lp(-1, -2))
         body.addView(sectionHead("STATUS GAME SPACE"))
 
         gsSw = styledSwitch()   // tidak ditampilkan lagi; dipertahankan untuk logika lama
@@ -624,20 +616,15 @@ class MainActivity : Activity() {
         return c
     }
 
-    // ----- v8: akses cepat (menggantikan tab REKAM dan TOOLS LANJUTAN) -----
+    // ----- v8: alat (optimasi app, cache, kembalikan normal) -----
     private fun buildQuickCard(): View {
         val c = card().apply { setPadding(dp(10), dp(12), dp(10), dp(10)) }
         toolTv = tv("Siap.", 11f, SOFT, mono = true).apply { setPadding(dp(4), 0, dp(4), dp(10)) }
         c.addView(toolTv, lp(-1, -2))
-        val r1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        r1.addView(btn("SCREENSHOT", false) { screenshot() }, lp(0, dp(44), 1f).apply { rightMargin = dp(4) })
-        recBtn = btn("REKAM LAYAR", false) { toggleRec() }
-        r1.addView(recBtn, lp(0, dp(44), 1f).apply { leftMargin = dp(4) })
-        c.addView(r1, lp(-1, -2))
         val r2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         r2.addView(btn("OPTIMASI APP", false) { compileApps() }, lp(0, dp(44), 1f).apply { rightMargin = dp(4) })
         r2.addView(btn("BERSIHKAN CACHE", false) { cleanCache() }, lp(0, dp(44), 1f).apply { leftMargin = dp(4) })
-        c.addView(r2, lp(-1, -2).apply { topMargin = dp(8) })
+        c.addView(r2, lp(-1, -2))
         c.addView(btn("KEMBALIKAN KE NORMAL", false) { doRestore() }, lp(-1, dp(44)).apply { topMargin = dp(8) })
         return c
     }
@@ -940,9 +927,11 @@ class MainActivity : Activity() {
 
     private fun buildOptimizeCard(): View {
         val c = card()
+        dragon = DragonOrb(this, RED).apply { setOnClickListener { doOptimize() } }
+        c.addView(dragon, lp(-1, dp(210)).apply { topMargin = dp(10) })
         optBtn = OptimizeButton(this, RED).apply { setOnClickListener { doOptimize() } }
         pressFx(optBtn)
-        c.addView(optBtn, lp(-1, dp(56)).apply { setMargins(dp(14), dp(14), dp(14), 0) })
+        c.addView(optBtn, lp(-1, dp(56)).apply { setMargins(dp(14), dp(6), dp(14), 0) })
         optStatus = tv(optIdleText(), 10f, DIM, mono = true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(10), dp(14), dp(10))
@@ -959,20 +948,6 @@ class MainActivity : Activity() {
         modeDescTv = tv(Act.modeDesc[Store.int(this, "mode", 1)], 11f, DIM).apply { setPadding(0, dp(10), 0, 0) }
         mrow.addView(modeDescTv)
         c.addView(mrow, lp(-1, -2))
-        optRows.clear()
-        listOf(
-            Triple(Ico.TRASH, "Junk Cleaner", "Bersihkan cache & file sampah"),
-            Triple(Ico.LOG, "Log Buffer 64 KB", "Kecilkan buffer log sistem"),
-            Triple(Ico.ANIM, "Animation Scale OFF", "Matikan animasi sistem (0x)"),
-            Triple(Ico.LAYERS, "Optimasi Background", "Hentikan proses latar berlebih"),
-            Triple(Ico.BOLT, "Game Mode Performance", "Prioritaskan performa game terpilih"),
-            Triple(Ico.PULSE, "Refresh Rate & Sentuhan", "Terapkan profil layar dan sentuhan")
-        ).forEach { t ->
-            c.addView(divider(), lp(-1, dp(1)))
-            val r = FeatureRow(this, t.first, t.second, t.third, RED)
-            optRows.add(r)
-            c.addView(r, lp(-1, -2))
-        }
         return c
     }
 
@@ -985,7 +960,8 @@ class MainActivity : Activity() {
         if (optimizing) return
         optimizing = true
         handler.removeCallbacks(optReset)
-        optRows.forEach { it.set(Optimizer.St.WAIT, null) }
+        dragon.state = DragonOrb.RUN
+        dragon.target = 0f
         optBtn.state = OptimizeButton.RUN
         optBtn.target = 0f
         optBtn.text = "SCANNING 0%"
@@ -998,11 +974,7 @@ class MainActivity : Activity() {
                 Optimizer.run(
                     this, keep, mode,
                     { p, label -> runOnUiThread { onOptProgress(p, label) } },
-                    { idx, st, detail ->
-                        runOnUiThread {
-                            if (!isDestroyed && idx in optRows.indices) optRows[idx].set(st, detail)
-                        }
-                    }
+                    { _, _, _ -> }
                 )
             } catch (e: Throwable) { null }
             runOnUiThread { finishOptimize(s) }
@@ -1012,6 +984,7 @@ class MainActivity : Activity() {
     private fun onOptProgress(p: Float, label: String) {
         if (isDestroyed) return
         optBtn.target = p
+        dragon.target = p
         optBtn.text = (if (p < 0.13f) "SCANNING " else "OPTIMIZING ") + (p * 100).toInt() + "%"
         optStatus.text = label
     }
@@ -1025,6 +998,8 @@ class MainActivity : Activity() {
         optBtn.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         optBtn.target = 1f
         optBtn.state = OptimizeButton.DONE
+        dragon.target = 1f
+        dragon.state = if (s == null) DragonOrb.IDLE else DragonOrb.DONE
         if (s == null) {
             optBtn.text = "GAGAL"
             optStatus.text = "Optimasi gagal. Coba lagi."
@@ -1168,41 +1143,7 @@ class MainActivity : Activity() {
             }
         }
         updateScore(ff, if (raw > 0) raw / 10f else null, if (st == null) null else st.free.toFloat() / st.total)
-        refreshPlay()
         readFps()
-    }
-
-    // ----- Aktivitas bermain -----
-    private fun buildPlayCard(): View {
-        val c = card().apply { setPadding(dp(14), dp(14), dp(14), dp(12)) }
-        val head = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val l = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        l.addView(tv("HARI INI", 10f, DIM, mono = true, spacing = 0.15f))
-        playTotal = tv("0m", 24f, Color.WHITE, bold = true)
-        l.addView(playTotal)
-        head.addView(l, lp(0, -2, 1f))
-        playWeek = tv("", 10f, DIM, mono = true)
-        head.addView(playWeek)
-        c.addView(head, lp(-1, -2))
-        weekBars = WeekBars(this, RED)
-        c.addView(weekBars, lp(-1, -2).apply { topMargin = dp(8) })
-        playTop = tv("", 10f, DIM, mono = true).apply { setPadding(0, dp(6), 0, 0) }
-        c.addView(playTop)
-        return c
-    }
-
-    private fun refreshPlay() {
-        if (!::weekBars.isInitialized) return
-        val w = Play.week(this)
-        weekBars.set(w, Play.dayLabels())
-        playTotal.text = Play.dur(w[6])
-        playWeek.text = "7 HARI  " + Play.dur(w.sum())
-        val top = Play.todayTop(this)
-        playTop.text = if (top == null) "Belum ada sesi hari ini. Buka game dari carousel untuk mulai."
-        else "Terbanyak: " + (allApps.firstOrNull { it.pkg == top.first }?.name ?: top.first) + "  ·  " + Play.dur(top.second)
     }
 
     // ----- Skor performa -----
@@ -1635,7 +1576,7 @@ class MainActivity : Activity() {
 
         body.addView(sectionHead("TENTANG"))
         val about = card().apply { setPadding(dp(16), dp(15), dp(16), dp(15)) }
-        about.addView(tv("OPTIMEZ RIFFEX7  ·  V8.0", 12f, Color.WHITE, bold = true, mono = true))
+        about.addView(tv("OPTIMEZ RIFFEX7  ·  V8.1", 12f, Color.WHITE, bold = true, mono = true))
         about.addView(tv("Game Space independen dengan kontrol game, optimasi, HUD, dan alat sistem.", 11f, DIM).apply {
             setPadding(0, dp(7), 0, 0)
         })
@@ -1892,43 +1833,6 @@ class MainActivity : Activity() {
             Store.log(this, "GAME SPACE OFF")
         }
         renderHist()
-    }
-
-    // ================= Record =================
-    private fun toggleRec() {
-        if (!Sh.ready()) { toast("Shizuku belum aktif / izin belum diberikan"); return }
-        thread {
-            if (Act.recording()) {
-                Act.recStop()
-                Store.log(this, "REKAM stop")
-            } else {
-                Act.recStart()
-                Store.log(this, "REKAM mulai")
-            }
-            Thread.sleep(700)
-            runOnUiThread { renderHist() }
-            refreshRec()
-        }
-    }
-
-    private fun refreshRec() {
-        thread {
-            val on = if (Sh.ready()) Act.recording() else false
-            runOnUiThread {
-                recBtn.text = if (on) "● STOP REKAM" else "REKAM LAYAR"
-                recBtn.background = if (on) rr(RED, 0, 14) else rr(TILE, LINE, 14)
-            }
-        }
-    }
-
-    private fun screenshot() {
-        if (!Sh.ready()) { toast("Shizuku belum aktif / izin belum diberikan"); return }
-        thread {
-            val ok = Act.shot()
-            Store.log(this, "SCREENSHOT")
-            toast(if (ok) "Tersimpan di Pictures/OptimezRiff" else "Gagal")
-            runOnUiThread { renderHist() }
-        }
     }
 
     // ================= Terminal =================
