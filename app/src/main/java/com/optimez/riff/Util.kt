@@ -327,6 +327,23 @@ object Games {
         return out.sortedWith(compareByDescending<AppItem> { it.isGame }.thenBy { it.name.lowercase() })
     }
 
+    // Baca nama dan penanda game langsung dari PackageManager untuk paket yang dipilih.
+    // Paket yang sudah di-uninstall dilewati.
+    fun resolve(c: Context, pkgs: Collection<String>): List<AppItem> {
+        val pm = c.packageManager
+        val out = ArrayList<AppItem>()
+        for (pkg in pkgs) {
+            try {
+                val ai = pm.getApplicationInfo(pkg, 0)
+                val game = (ai.flags and ApplicationInfo.FLAG_IS_GAME) != 0 ||
+                    (Build.VERSION.SDK_INT >= 26 && ai.category == ApplicationInfo.CATEGORY_GAME)
+                out.add(AppItem(pkg, pm.getApplicationLabel(ai).toString(), game))
+            } catch (e: Throwable) {
+            }
+        }
+        return out.sortedBy { it.name.lowercase() }
+    }
+
     @Suppress("DEPRECATION")
     fun hasUsage(c: Context): Boolean = try {
         val ao = c.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager

@@ -18,7 +18,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -41,7 +43,6 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
-    companion object { private const val REQ_PICK_GAME = 7101 }
 
     private var BG = Color.parseColor("#111214")
     private var CARD = Color.parseColor("#191B1F")
@@ -62,14 +63,10 @@ class MainActivity : Activity() {
     private lateinit var profDescTv: TextView
     private lateinit var touchChips: Chips
     private lateinit var hzChips: Chips
-    private lateinit var autoSw: Switch
     private lateinit var toolTv: TextView
     private lateinit var histTv: TextView
 
     // game page
-    private lateinit var gsSw: Switch
-    private lateinit var tPing: InfoTile
-    private lateinit var tBat: InfoTile
     private lateinit var hzNowTv: TextView
     private var pendingLaunch: String? = null
     private lateinit var gsBox: View
@@ -138,7 +135,7 @@ class MainActivity : Activity() {
     private lateinit var carEmpty: TextView
     private lateinit var carBody: View
     private lateinit var optBtn: OptimizeButton
-    private lateinit var snakeOrb: SnakeOrb
+    private lateinit var snake: SnakeOrb
     private lateinit var scoreTitle: TextView
     private lateinit var scoreSub: TextView
     private lateinit var scoreFactors: TextView
@@ -146,9 +143,6 @@ class MainActivity : Activity() {
     private var scoreNow = -1
     private lateinit var optStatus: TextView
     private lateinit var tFps: InfoTile
-    private lateinit var tRam: InfoTile
-    private lateinit var tTmp: InfoTile
-    private lateinit var tSto: InfoTile
     private var allApps: List<AppItem> = emptyList()
     private val iconMap = HashMap<String, Drawable?>()
     private var curPkg: String? = null
@@ -158,7 +152,7 @@ class MainActivity : Activity() {
     private var fpsBusy = false
     private var curTab = 0
 
-    // v11 SERPENT: monitor live, profil, pemilih game sistem, animasi ular
+    // v10 NOVA: monitor live, profil, profil per game, AMOLED, splash
     private var amoled = false
     private lateinit var monitor: MonitorPage
     private lateinit var player: PlayerPage
@@ -183,7 +177,7 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
-            refresh(); pingOnce()
+            refresh()
             handler.postDelayed(this, 4000)
         }
     }
@@ -205,7 +199,7 @@ class MainActivity : Activity() {
     private val optReset = Runnable {
         if (!optimizing && ::optBtn.isInitialized) {
             optBtn.state = OptimizeButton.IDLE
-            if (::snakeOrb.isInitialized) { snakeOrb.state = SnakeOrb.IDLE; snakeOrb.target = 0f }
+            if (::snake.isInitialized) { snake.state = SnakeOrb.IDLE; snake.target = 0f }
             optBtn.text = "OPTIMIZE NOW"
             optBtn.target = 0f
             optStatus.text = optIdleText()
@@ -506,12 +500,11 @@ class MainActivity : Activity() {
         body.addView(buildGsHeader(), lp(-1, -2))
         body.addView(buildHero(), lp(-1, -2))
         body.addView(buildOptimizeCard(), lp(-1, -2).apply { topMargin = dp(14) })
-        body.addView(sectionHead("STATUS PERANGKAT"))
+        body.addView(sectionHead("FPS GAME"))
         body.addView(buildInfoGrid(), lp(-1, -2))
         gsHead = sectionHead("STATUS GAME SPACE")
         body.addView(gsHead)
 
-        gsSw = styledSwitch()   // tidak ditampilkan lagi; dipertahankan untuk logika lama
         val main = card().apply { setPadding(dp(16), dp(14), dp(16), dp(14)) }
         gsStatusTv = tv("", 14f, Color.WHITE, bold = true, spacing = 0.06f)
         gsStatusSub = tv("", 11f, DIM).apply { setPadding(0, dp(4), 0, 0) }
@@ -576,19 +569,18 @@ class MainActivity : Activity() {
         body.addView(collapsible("OPSI SAAT BERMAIN", "sec_opts", true, oc), lp(-1, -2))
         body.addView(collapsible("LANJUTAN", "sec_adv", false, buildAdvCard()), lp(-1, -2))
 
-        // ----- Tambah game melalui pemilih aplikasi bawaan Android -----
+        // ----- Game saya: ditambah lewat pemilih aplikasi bawaan sistem HP -----
         val gameBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        gameBox.addView(tv(
-            "Pilih game langsung dari pemilih aplikasi HP. Daftar di bawah hanya menampilkan game yang sudah kamu tambahkan.",
-            11f, DIM
-        ).apply { setPadding(dp(4), 0, dp(4), dp(10)) })
-        gameBox.addView(btn("＋  TAMBAH GAME DARI HP", true) { pickGameFromSystem() }, lp(-1, dp(46)))
-        countTv = tv("", 11f, DIM, mono = true).apply { setPadding(dp(4), dp(12), 0, dp(8)) }
+        countTv = tv("", 11f, DIM, mono = true).apply { setPadding(dp(4), 0, 0, dp(8)) }
         gameBox.addView(countTv)
+        val addRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        addRow.addView(btn("+ TAMBAH GAME", true) { pickGameSystem() }, lp(0, dp(44), 1.3f).apply { rightMargin = dp(4) })
+        addRow.addView(btn("DETEKSI OTOMATIS", false) { detectGames() }, lp(0, dp(44), 1f).apply { leftMargin = dp(4) })
+        gameBox.addView(addRow, lp(-1, -2).apply { bottomMargin = dp(10) })
         listHolder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        listHolder.addView(tv("Memuat game...", 12f, DIM).apply { setPadding(dp(4), dp(8), 0, 0) })
+        listHolder.addView(tv("Memuat daftar game...", 12f, DIM).apply { setPadding(dp(4), dp(8), 0, 0) })
         gameBox.addView(listHolder, lp(-1, -2))
-        body.addView(collapsible("GAME PILIHANMU", "sec_games", true, gameBox), lp(-1, -2))
+        body.addView(collapsible("GAME SAYA", "sec_games", true, gameBox), lp(-1, -2))
 
         val hp = card()
         histTv = tv("", 11f, SOFT, mono = true).apply { setPadding(dp(14), dp(12), dp(14), dp(12)) }
@@ -676,47 +668,50 @@ class MainActivity : Activity() {
         c.addView(divider(), lp(-1, dp(1)))
         toolTv = tv("Siap.", 11f, SOFT, mono = true).apply { setPadding(dp(14), dp(12), dp(14), dp(4)) }
         c.addView(toolTv, lp(-1, -2))
-        val r2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        r2.addView(btn("OPTIMASI APP", false) { compileApps() }, lp(0, dp(44), 1f).apply { rightMargin = dp(4) })
-        r2.addView(btn("BERSIHKAN CACHE", false) { cleanCache() }, lp(0, dp(44), 1f).apply { leftMargin = dp(4) })
-        c.addView(r2, lp(-1, -2).apply { setMargins(dp(10), dp(6), dp(10), 0) })
+        c.addView(btn("OPTIMASI APP", false) { compileApps() },
+            lp(-1, dp(44)).apply { setMargins(dp(10), dp(6), dp(10), 0) })
         c.addView(btn("KEMBALIKAN KE NORMAL", false) { doRestore() },
             lp(-1, dp(44)).apply { setMargins(dp(10), dp(8), dp(10), dp(12)) })
         return c
     }
 
+    // Daftar game = paket yang dipilih. Nama dan ikon dibaca langsung dari PackageManager HP.
     private fun loadGames() {
         thread {
-            val apps = Games.launchable(this)
             val pm = packageManager
-            val icons = apps.map { try { pm.getApplicationIcon(it.pkg) } catch (e: Throwable) { null } }
-            runOnUiThread { fillGames(apps, icons) }
+            val first = !Store.bool(this, "g_init")
+            val found = if (first) Games.launchable(this).filter { it.isGame }.map { it.pkg } else emptyList()
+            runOnUiThread {
+                if (first) {
+                    selGames.addAll(found)
+                    Store.setGames(this, selGames)
+                    Store.setBool(this, "g_init", true)
+                }
+                thread {
+                    val apps = Games.resolve(this, selGames)
+                    val icons = apps.map { try { pm.getApplicationIcon(it.pkg) } catch (e: Throwable) { null } }
+                    runOnUiThread { if (!isDestroyed) fillGames(apps, icons) }
+                }
+            }
         }
     }
 
     private fun updateCount() {
-        countTv.text = "${selGames.size} game dipilih. Gunakan saklar untuk menghapus game."
+        countTv.text = "${selGames.size} game. Tambah dari daftar aplikasi HP, hapus dengan tombol ✕."
     }
 
     private fun fillGames(apps: List<AppItem>, icons: List<Drawable?>) {
         allApps = apps
         iconMap.clear()
-        apps.forEachIndexed { i, a -> iconMap[a.pkg] = icons.getOrNull(i) }
-        if (!Store.bool(this, "g_init")) {
-            selGames.addAll(apps.filter { it.isGame }.map { it.pkg })
-            Store.setGames(this, selGames)
-            Store.setBool(this, "g_init", true)
-        }
+        apps.forEachIndexed { i, a -> iconMap[a.pkg] = icons[i] }
         listHolder.removeAllViews()
-        val selected = apps.filter { it.pkg in selGames }
-        if (selected.isEmpty()) {
-            listHolder.addView(tv("Belum ada game dipilih. Tekan TAMBAH GAME DARI HP untuk memilih.", 12f, DIM)
-                .apply { setPadding(dp(8), dp(12), dp(8), dp(12)) })
+        if (apps.isEmpty()) {
+            listHolder.addView(tv("Belum ada game. Ketuk TAMBAH GAME untuk memilih dari aplikasi di HP-mu.", 12f, DIM)
+                .apply { setPadding(dp(4), dp(8), 0, dp(4)) })
         } else {
             val c = card()
-            selected.forEach { app ->
-                val row = gameRow(app, iconMap[app.pkg])
-                c.addView(row, lp(-1, -2).apply {
+            apps.forEachIndexed { i, a ->
+                c.addView(gameRow(a, icons[i]), lp(-1, -2).apply {
                     topMargin = dp(5); bottomMargin = dp(5)
                     leftMargin = dp(6); rightMargin = dp(6)
                 })
@@ -727,68 +722,15 @@ class MainActivity : Activity() {
         refreshCarousel()
     }
 
-    private fun pickGameFromSystem() {
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val picker = Intent(Intent.ACTION_PICK_ACTIVITY).putExtra(Intent.EXTRA_INTENT, launcher)
-        try {
-            startActivityForResult(picker, REQ_PICK_GAME)
-        } catch (_: Throwable) {
-            toast("Pemilih sistem tidak tersedia. Membuka pemilih alternatif.")
-            showFallbackGamePicker()
-        }
-    }
-
-    private fun showFallbackGamePicker() {
-        thread {
-            val apps = Games.launchable(this)
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                if (apps.isEmpty()) {
-                    toast("Tidak ada aplikasi yang bisa dibuka.")
-                    return@runOnUiThread
-                }
-                AlertDialog.Builder(this)
-                    .setTitle("Pilih game dari HP")
-                    .setItems(apps.map { it.name }.toTypedArray()) { _, index ->
-                        val pkg = apps[index].pkg
-                        selGames.add(pkg)
-                        Store.setGames(this, selGames)
-                        loadGames()
-                        toast("Game berhasil ditambahkan.")
-                    }
-                    .setNegativeButton("BATAL", null)
-                    .show()
-            }
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun handleGamePickerResult(resultCode: Int, data: Intent?) {
-        if (resultCode != RESULT_OK || data == null) return
-        val chosen = data.component ?: try {
-            if (Build.VERSION.SDK_INT >= 33) data.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.component
-            else data.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.component
-        } catch (_: Throwable) { null }
-        val pkg = chosen?.packageName
-        if (pkg.isNullOrBlank() || pkg == packageName) {
-            toast("Aplikasi tidak berhasil dipilih.")
-            return
-        }
-        selGames.add(pkg)
-        Store.setGames(this, selGames)
-        loadGames()
-        toast("Game berhasil ditambahkan.")
-    }
-
     private fun gameRow(a: AppItem, icon: Drawable?): View {
         val r = LinearLayout(this)
         r.orientation = LinearLayout.HORIZONTAL
         r.gravity = Gravity.CENTER_VERTICAL
-        r.setPadding(dp(14), dp(13), dp(14), dp(13))
+        r.setPadding(dp(14), dp(10), dp(8), dp(10))
         r.background = rr(TILE, LINE, 16)
         val iv = ImageView(this)
         if (icon != null) iv.setImageDrawable(icon) else iv.setImageResource(R.drawable.ic_logo)
-        r.addView(iv, lp(dp(48), dp(48)))
+        r.addView(iv, lp(dp(44), dp(44)))
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(dp(12), 0, dp(8), 0)
@@ -798,18 +740,78 @@ class MainActivity : Activity() {
         pk.maxLines = 1; pk.ellipsize = TextUtils.TruncateAt.END
         col.addView(nm); col.addView(pk)
         r.addView(col, lp(0, -2, 1f))
-        val sw = styledSwitch()
-        sw.isChecked = a.pkg in selGames
-        sw.setOnClickListener {
-            if (sw.isChecked) selGames.add(a.pkg) else selGames.remove(a.pkg)
-            Store.setGames(this, selGames)
-            loadGames()
-            refreshCarousel()
+        val x = tv("✕", 16f, DIM, bold = true).apply {
+            gravity = Gravity.CENTER
+            setOnClickListener { fx(it); removeGame(a.pkg) }
         }
-        r.addView(sw)
+        r.addView(x, lp(dp(44), dp(44)))
         return r
     }
 
+    private fun removeGame(pkg: String) {
+        selGames.remove(pkg)
+        Store.setGames(this, selGames)
+        val left = allApps.filter { it.pkg != pkg }
+        fillGames(left, left.map { iconMap[it.pkg] })
+    }
+
+    // ----- Tambah game lewat sistem HP -----
+    // Pemilih aplikasi bawaan Android (ACTION_PICK_ACTIVITY). Bila ROM tidak menyediakannya,
+    // jatuh ke dialog daftar aplikasi dari PackageManager.
+    private fun pickGameSystem() {
+        val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val pick = Intent(Intent.ACTION_PICK_ACTIVITY)
+        pick.putExtra(Intent.EXTRA_INTENT, main)
+        pick.putExtra(Intent.EXTRA_TITLE, "Pilih game")
+        try {
+            startActivityForResult(pick, 78)
+        } catch (e: Throwable) {
+            pickGameFallback()
+        }
+    }
+
+    private fun pickGameFallback() {
+        thread {
+            val list = Games.launchable(this).filter { it.pkg !in selGames }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (list.isEmpty()) { toast("Tidak ada aplikasi lain untuk ditambahkan."); return@runOnUiThread }
+                val names = list.map { it.name }.toTypedArray()
+                val chosen = BooleanArray(list.size)
+                AlertDialog.Builder(this)
+                    .setTitle("Pilih game")
+                    .setMultiChoiceItems(names, chosen) { _, i, on -> chosen[i] = on }
+                    .setPositiveButton("TAMBAH") { _, _ ->
+                        addGames(list.filterIndexed { i, _ -> chosen[i] }.map { it.pkg })
+                    }
+                    .setNegativeButton("BATAL", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun addGames(pkgs: List<String>) {
+        val fresh = pkgs.filter { it != packageName && it !in selGames }
+        if (fresh.isEmpty()) { toast("Game sudah ada di daftar."); return }
+        selGames.addAll(fresh)
+        Store.setGames(this, selGames)
+        Store.log(this, "TAMBAH GAME " + fresh.size)
+        renderHist()
+        toast(fresh.size.toString() + " game ditambahkan.")
+        loadGames()
+    }
+
+    // Deteksi game memakai penanda kategori game dari sistem Android.
+    private fun detectGames() {
+        thread {
+            val found = Games.launchable(this).filter { it.isGame }.map { it.pkg }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (found.isEmpty()) toast("Sistem HP tidak menandai game apa pun. Pakai TAMBAH GAME.")
+                else addGames(found)
+            }
+        }
+    }
 
     private fun refreshPerms() {
         val ov = Settings.canDrawOverlays(this)
@@ -915,6 +917,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(24), dp(36), dp(24), dp(36))
         }
+        carEmpty.setOnClickListener { pickGameSystem() }
         hero.addView(carEmpty, lp(-1, -2))
 
         val cb = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -960,13 +963,12 @@ class MainActivity : Activity() {
 
     private fun refreshCarousel() {
         if (!::carousel.isInitialized) return
-        val items = allApps.filter { it.pkg in selGames }
+        val items = allApps
             .map { GameCarousel.Item(it.pkg, it.name, iconCopy(it.pkg), it.isGame) }
         carTotal = items.size
         if (items.isEmpty()) {
             curPkg = null
-            carEmpty.text = if (allApps.isEmpty()) "Memuat daftar game..."
-            else "Belum ada game dipilih.\nAktifkan saklar pada daftar PILIH GAME di bawah."
+            carEmpty.text = "Belum ada game.\nKetuk di sini untuk menambah game dari aplikasi HP-mu."
             carEmpty.visibility = View.VISIBLE
             carBody.visibility = View.GONE
             carCount.text = ""
@@ -993,7 +995,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // ----- Profil per game -----
+    // ----- v10: profil per game -----
     private fun buildGameProf(): View {
         val box = vbox(16, 0, 16, 12)
         box.addView(tv("PROFIL GAME INI", 9f, DIM, mono = true, spacing = 0.15f).apply { setPadding(0, 0, 0, dp(6)) })
@@ -1035,7 +1037,7 @@ class MainActivity : Activity() {
 
     private fun playSelected() {
         val pkg = curPkg
-        if (pkg == null) { toast("Pilih game dulu di daftar bawah."); return }
+        if (pkg == null) { toast("Tambah game dulu lewat TAMBAH GAME."); return }
         if (Store.bool(this, "pre_opt") && Sh.ready() && !optimizing) {
             pendingLaunch = pkg
             toast("Mengoptimalkan dulu, lalu game dibuka...")
@@ -1076,8 +1078,8 @@ class MainActivity : Activity() {
         scoreFactors = tv("", 10f, DIM, mono = true)
         head.addView(scoreFactors)
         c.addView(head, lp(-1, -2))
-        snakeOrb = SnakeOrb(this, RED).apply { setOnClickListener { doOptimize() } }
-        c.addView(snakeOrb, lp(-1, dp(230)).apply { topMargin = dp(4) })
+        snake = SnakeOrb(this, RED)
+        c.addView(snake, lp(-1, dp(230)).apply { topMargin = dp(4) })
         scoreTitle = tv("--", 20f, Color.WHITE, bold = true, spacing = 0.1f).apply { gravity = Gravity.CENTER }
         scoreSub = tv("Menghitung kondisi perangkat...", 11f, DIM).apply {
             gravity = Gravity.CENTER
@@ -1114,8 +1116,8 @@ class MainActivity : Activity() {
         if (optimizing) return
         optimizing = true
         handler.removeCallbacks(optReset)
-        snakeOrb.state = SnakeOrb.RUN
-        snakeOrb.target = 0f
+        snake.state = SnakeOrb.RUN
+        snake.target = 0f
         optBtn.state = OptimizeButton.RUN
         optBtn.target = 0f
         optBtn.text = "SCANNING 0%"
@@ -1138,7 +1140,7 @@ class MainActivity : Activity() {
     private fun onOptProgress(p: Float, label: String) {
         if (isDestroyed) return
         optBtn.target = p
-        snakeOrb.target = p
+        snake.target = p
         optBtn.text = (if (p < 0.13f) "SCANNING " else "OPTIMIZING ") + (p * 100).toInt() + "%"
         optStatus.text = label
     }
@@ -1152,8 +1154,8 @@ class MainActivity : Activity() {
         optBtn.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         optBtn.target = 1f
         optBtn.state = OptimizeButton.DONE
-        snakeOrb.target = 1f
-        snakeOrb.state = if (s == null) SnakeOrb.IDLE else SnakeOrb.DONE
+        snake.target = 1f
+        snake.state = if (s == null) SnakeOrb.IDLE else SnakeOrb.DONE
         if (s == null) {
             optBtn.text = "GAGAL"
             optStatus.text = "Optimasi gagal. Coba lagi."
@@ -1182,23 +1184,12 @@ class MainActivity : Activity() {
     }
 
     // ----- Info perangkat -----
+    // RAM, suhu, baterai, dan ping dipindah ke tab MONITOR; di sini hanya FPS game terpilih.
     private fun buildInfoGrid(): View {
         val g = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         tFps = InfoTile(this, Ico.PULSE, "FPS", true)
-        tPing = InfoTile(this, Ico.ANIM, "PING", true)
-        tRam = InfoTile(this, Ico.CHIP, "RAM BEBAS", true)
-        tSto = InfoTile(this, Ico.DRIVE, "PENYIMPANAN", true)
-        tTmp = InfoTile(this, Ico.TEMP, "SUHU", true)
-        tBat = InfoTile(this, Ico.BOLT, "BATERAI", true)
-        fun row(a: View, b: View, top: Int) {
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            r.addView(a, lp(0, -1, 1f).apply { rightMargin = dp(6) })
-            r.addView(b, lp(0, -1, 1f).apply { leftMargin = dp(6) })
-            g.addView(r, lp(-1, -2).apply { topMargin = dp(top) })
-        }
-        row(tFps, tPing, 0)
-        row(tRam, tSto, 12)
-        row(tTmp, tBat, 12)
+        g.addView(tFps, lp(-1, -2))
+        g.addView(tv("RAM, suhu, baterai, dan ping lengkap ada di tab MONITOR.", 10f, DIM).apply { setPadding(dp(4), dp(8), 0, 0) })
         setFps(null, "Menunggu game aktif")
         return g
     }
@@ -1235,84 +1226,30 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun refreshHome() {
-        if (!::tRam.isInitialized) return
+        if (!::tFps.isInitialized) return
         if (::hzNowTv.isInitialized) hzNowTv.text = String.format(Locale.US, "layar sekarang %.0f Hz", windowManager.defaultDisplay.refreshRate)
         val free = Act.freeMb(this)
         val total = Act.totalMb(this)
         val ff = if (total > 0) free.toFloat() / total else 0f
-        tRam.value.text = Fmt.mb(free)
-        tRam.sub.text = "dari " + Fmt.mb(total)
-        tRam.meter?.apply {
-            frac = ff
-            color = if (ff > 0.25f) GREEN else if (ff > 0.12f) AMBER else RED
-        }
-
         val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val raw = b?.getIntExtra("temperature", 0) ?: 0
-        if (raw <= 0) {
-            tTmp.value.text = "--"
-            tTmp.sub.text = "Tidak didukung"
-            tTmp.meter?.frac = 0f
-        } else {
-            val t = raw / 10f
-            tTmp.value.text = String.format(Locale.US, "%.1f °C", t)
-            tTmp.sub.text = "Suhu baterai"
-            tTmp.meter?.apply {
-                frac = (t - 20f) / 30f
-                color = if (t >= 43f) RED else if (t >= 38f) AMBER else GREEN
-            }
-        }
-
-        val lvl = b?.getIntExtra("level", -1) ?: -1
-        val scl = b?.getIntExtra("scale", 100) ?: 100
-        val plug = b?.getIntExtra("plugged", 0) ?: 0
-        val volt = b?.getIntExtra("voltage", 0) ?: 0
-        if (lvl < 0 || scl <= 0) {
-            tBat.value.text = "--"
-            tBat.sub.text = "Tidak terbaca"
-            tBat.meter?.frac = 0f
-        } else {
-            val pct = lvl * 100 / scl
-            val charging = plug != 0
-            tBat.value.text = "$pct%"
-            tBat.sub.text = (if (charging) "Mengisi" else "Memakai baterai") +
-                (if (volt > 0) String.format(Locale.US, "  ·  %.2f V", volt / 1000f) else "")
-            tBat.meter?.apply {
-                frac = pct / 100f
-                color = if (charging || pct >= 40) GREEN else if (pct >= 20) AMBER else RED
-            }
-        }
-
         val st = Dev.storage()
-        if (st == null) {
-            tSto.value.text = "--"
-            tSto.sub.text = "Tidak didukung"
-            tSto.meter?.frac = 0f
-        } else {
-            val sf = st.free.toFloat() / st.total
-            tSto.value.text = Fmt.gb(st.free)
-            tSto.sub.text = "bebas dari " + Fmt.gb(st.total)
-            tSto.meter?.apply {
-                frac = sf
-                color = if (sf > 0.2f) GREEN else if (sf > 0.1f) AMBER else RED
-            }
-        }
         updateScore(ff, if (raw > 0) raw / 10f else null, if (st == null) null else st.free.toFloat() / st.total)
         readFps()
     }
 
-    // ----- Skor performa (tampil pada animasi ular) -----
+    // ----- Skor performa (tampil di tengah cincin ular) -----
     // Skor nyata dari RAM bebas (45%), suhu baterai (35%), ruang penyimpanan (20%).
     // Faktor yang tidak terbaca dibuang dan bobotnya dinormalkan ulang.
     private fun updateScore(ramF: Float, temp: Float?, stoF: Float?) {
-        if (!::snakeOrb.isInitialized || !::scoreTitle.isInitialized) return
+        if (!::snake.isInitialized || !::scoreTitle.isInitialized) return
         var sum = (ramF / 0.35f).coerceIn(0f, 1f) * 0.45f
         var wt = 0.45f
         if (temp != null) { sum += (1f - (temp - 30f) / 15f).coerceIn(0f, 1f) * 0.35f; wt += 0.35f }
         if (stoF != null) { sum += (stoF / 0.25f).coerceIn(0f, 1f) * 0.20f; wt += 0.20f }
         val sc = Math.round(100f * sum / wt)
         scoreNow = sc
-        snakeOrb.score = sc
+        snake.score = sc
         val hot = temp != null && temp >= 43f
         val label: String
         val msg: String
@@ -1325,7 +1262,7 @@ class MainActivity : Activity() {
         }
         scoreTitle.text = label
         scoreTitle.setTextColor(color)
-        snakeOrb.scoreColor = color
+        snake.scoreColor = color
         val delta = if (scoreBase >= 0) sc - scoreBase else 0
         val extra = when {
             hot -> "\nSuhu tinggi: istirahatkan HP sebentar."
@@ -1518,6 +1455,7 @@ class MainActivity : Activity() {
         }
         Store.setBool(this, "gs_setup", true)
         Store.setBool(this, "gs", true)
+        syncAuto(true)
         GS.start(this)
         Store.log(this, "GAME SPACE AKTIF (setup selesai)")
         onboard.animate().alpha(0f).setDuration(220).withEndAction {
@@ -1548,7 +1486,9 @@ class MainActivity : Activity() {
         if (on) {
             reenableGs()
             gsAutoSw.isChecked = GS.enabled(this)
+            syncAuto(GS.enabled(this))
         } else {
+            syncAuto(false)
             Store.setBool(this, "gs", false)
             stopService(Intent(this, GameSpaceService::class.java))
             Store.log(this, "GAME SPACE OFF")
@@ -1600,7 +1540,7 @@ class MainActivity : Activity() {
         }
 
         if (::gsBox.isInitialized) {
-            val vis = if (setup && on && !broken) View.GONE else View.VISIBLE
+            val vis = if (setup && on) View.GONE else View.VISIBLE
             gsBox.visibility = vis
             gsHead.visibility = vis
         }
@@ -1726,18 +1666,15 @@ class MainActivity : Activity() {
         prefCard.addView(switchRow("⌁", "Animasi antarmuka", "Transisi tab dan efek tekan yang lembut", motionSw))
         body.addView(prefCard, lp(-1, -2))
 
-        body.addView(sectionHead("OTOMATISASI"))
-        val autoCard = card()
-        autoSw = styledSwitch().apply { setOnClickListener { toggleAuto(isChecked) } }
-        autoCard.addView(switchRow("↻", "Pulihkan profil otomatis", "Pasang ulang pengaturan performa setelah HP restart", autoSw))
-        autoCard.addView(divider(), lp(-1, dp(1)))
+        body.addView(sectionHead("OTOMATIS"))
+        val gsCard = card()
         gsAutoSw = styledSwitch().apply { setOnClickListener { gsAutoToggle(isChecked) } }
-        autoCard.addView(switchRow("▣", "Game Space otomatis", "Deteksi game dan tampilkan panel saat bermain", gsAutoSw))
-        body.addView(autoCard, lp(-1, -2))
+        gsCard.addView(switchRow("▣", "Game Space & terapkan otomatis", "Berjalan sendiri di latar dan memasang ulang profil setelah HP restart", gsAutoSw))
+        body.addView(gsCard, lp(-1, -2))
 
         body.addView(sectionHead("TENTANG"))
         val about = card().apply { setPadding(dp(16), dp(15), dp(16), dp(15)) }
-        about.addView(tv("OPTIMEZ RIFFEX7  ·  V11.0 SERPENT", 12f, Color.WHITE, bold = true, mono = true))
+        about.addView(tv("OPTIMEZ RIFFEX7  ·  V11.0 OUROBOROS", 12f, Color.WHITE, bold = true, mono = true))
         about.addView(tv("Game Space independen dengan kontrol game, optimasi, HUD, dan alat sistem.", 11f, DIM).apply {
             setPadding(0, dp(7), 0, 0)
         })
@@ -1801,7 +1738,7 @@ class MainActivity : Activity() {
         return pg
     }
 
-    // ================= Splash NOVA =================
+    // ================= Splash OUROBOROS =================
     private fun showSplash(frame: FrameLayout) {
         val f = FrameLayout(this).apply {
             setBackgroundColor(BG)
@@ -1815,7 +1752,7 @@ class MainActivity : Activity() {
         val orb = SnakeOrb(this, RED)
         col.addView(orb, lp(dp(230), dp(230)))
         col.addView(tv("RIFFEX7", 28f, Color.WHITE, bold = true, spacing = 0.3f).apply { gravity = Gravity.CENTER })
-        col.addView(tv("NOVA  ·  V11", 11f, RED, bold = true, mono = true, spacing = 0.3f).apply {
+        col.addView(tv("OUROBOROS  ·  V11", 11f, RED, bold = true, mono = true, spacing = 0.3f).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
         })
@@ -1877,8 +1814,6 @@ class MainActivity : Activity() {
         profChips.set(Store.int(this, "prof", 1).coerceIn(0, 3))
         touchChips.set(Store.int(this, "tp", 0))
         hzChips.set(Act.hzList.indexOf(Store.int(this, "hz", 0)).coerceAtLeast(0))
-        autoSw.isChecked = Store.bool(this, "auto") && Act.hasSecure(this)
-        gsSw.isChecked = Store.bool(this, "gs") && Settings.canDrawOverlays(this)
         gsAutoSw.isChecked = GS.enabled(this)
         tileSyncs.forEach { it() }
     }
@@ -1887,23 +1822,6 @@ class MainActivity : Activity() {
         if (!::histTv.isInitialized) return
         val l = Store.hist(this).take(12)
         histTv.text = if (l.isEmpty()) "Belum ada aktivitas." else l.joinToString("\n")
-    }
-
-    private fun pingOnce() {
-        thread {
-            val r = Act.ping()
-            runOnUiThread {
-                if (!isDestroyed && ::tPing.isInitialized) {
-                    val ms = r.toIntOrNull()
-                    tPing.value.text = if (ms == null) "--" else "$ms ms"
-                    tPing.sub.text = if (ms == null) "Tidak ada koneksi" else "ke 1.1.1.1"
-                    tPing.meter?.apply {
-                        frac = if (ms == null) 0f else (1f - ms / 200f).coerceIn(0f, 1f)
-                        color = if (ms == null) AMBER else if (ms < 60) GREEN else if (ms < 120) AMBER else RED
-                    }
-                }
-            }
-        }
     }
 
     private fun toolSay(t: String) = runOnUiThread { toolTv.text = t }
@@ -1962,27 +1880,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun toggleAuto(on: Boolean) {
-        if (!on) {
-            Store.setBool(this, "auto", false)
-            toolSay("Terapkan otomatis: OFF")
-            return
-        }
-        if (Act.hasSecure(this)) {
-            Store.setBool(this, "auto", true)
-            toolSay("Terapkan otomatis: ON")
-            return
-        }
-        if (!Sh.ready()) {
-            autoSw.isChecked = false
-            toolSay("Butuh Shizuku aktif sekali untuk memberi izin permanen.")
-            return
-        }
+    // Bagian dari saklar OTOMATIS: pasang ulang profil setelah restart butuh izin WRITE_SECURE_SETTINGS permanen.
+    private fun syncAuto(on: Boolean) {
+        if (!on) { Store.setBool(this, "auto", false); return }
+        if (Act.hasSecure(this)) { Store.setBool(this, "auto", true); return }
+        if (!Sh.ready()) return
         thread {
-            val ok = Sh.ok("pm grant $packageName $perm")
-            if (ok) Store.setBool(this, "auto", true)
-            toolSay(if (ok) "Terapkan otomatis: ON (izin permanen diberikan)" else "Gagal memberi izin permanen.")
-            runOnUiThread { refresh() }
+            if (Sh.ok("pm grant $packageName $perm")) Store.setBool(this, "auto", true)
         }
     }
 
@@ -1998,58 +1902,6 @@ class MainActivity : Activity() {
             toolSay(if (r.first == 0) "Optimasi aplikasi selesai." else "Gagal: ${r.second.take(80)}")
             runOnUiThread { renderHist() }
         }
-    }
-
-    private fun cleanCache() {
-        if (needShizuku()) return
-        toolSay("Membersihkan cache semua aplikasi...")
-        thread {
-            val ok = Act.trimCache()
-            Store.log(this, "BERSIHKAN CACHE")
-            toolSay(if (ok) "Cache aplikasi dibersihkan." else "Gagal membersihkan cache.")
-            runOnUiThread { renderHist() }
-        }
-    }
-
-    // ================= Game Space =================
-    private fun toggleGs(on: Boolean) {
-        if (on) {
-            if (!Settings.canDrawOverlays(this)) {
-                gsSw.isChecked = false
-                toast("Aktifkan izin 'Tampil di atas aplikasi lain', lalu nyalakan lagi.")
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                return
-            }
-            if (Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
-            }
-            if (selGames.isEmpty()) {
-                gsSw.isChecked = false
-                toast("Pilih minimal satu game di daftar bawah sebelum mengaktifkan Game Space.")
-                return
-            }
-            if (!Games.hasUsage(this) && !Sh.ready()) {
-                gsSw.isChecked = false
-                toast("Izin Akses penggunaan diperlukan agar game dapat dideteksi.")
-                try {
-                    startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                } catch (_: Throwable) {
-                    toast("Buka Pengaturan > Akses khusus aplikasi > Akses penggunaan.")
-                }
-                return
-            }
-            Store.setBool(this, "gs", true)
-            val i = Intent(this, GameSpaceService::class.java)
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-            Store.log(this, "GAME SPACE ON")
-        } else {
-            Store.setBool(this, "gs", false)
-            stopService(Intent(this, GameSpaceService::class.java))
-            Store.log(this, "GAME SPACE OFF")
-        }
-        renderHist()
     }
 
     // ================= Terminal =================
@@ -2093,11 +1945,13 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
         super.onActivityResult(rc, res, data)
-        if (rc == REQ_PICK_GAME) {
-            handleGamePickerResult(res, data)
+        if (res != RESULT_OK) return
+        if (rc == 78) {
+            val pkg = data?.component?.packageName
+            if (pkg != null) addGames(listOf(pkg)) else toast("Game tidak terbaca.")
             return
         }
-        if (rc != 77 || res != RESULT_OK) return
+        if (rc != 77) return
         val u = data?.data ?: return
         thread {
             val txt = try {

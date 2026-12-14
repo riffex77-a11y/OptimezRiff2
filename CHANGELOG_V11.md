@@ -1,14 +1,25 @@
-# OptimezRiff — v11.0 "SERPENT"
+# OptimezRiff Game Space — v11.0 "OUROBOROS"
 
-Pembaruan lanjutan dari NOVA dengan fokus pada pemilihan game yang lebih sederhana dan identitas visual ular.
+## Animasi
+- **Naga diganti ular Ouroboros** (`Snake.kt`, menggantikan `Dragon.kt`), meniru video referensi: ular melingkar dengan sisik kisi putih di latar gelap, kepala dengan taring dan mata menyala, lidah bercabang yang menjulur berkala.
+- Badan ular = indikator progres. Bagian dari kepala yang menyala mengikuti progres OPTIMIZE NOW atau skor kesiapan; ada titik cahaya di ujung progres. Sisik merayap pelan sepanjang badan, makin cepat saat optimasi berjalan.
+- Dipakai di layar GAME (kartu KESIAPAN BERMAIN) dan splash. Lencana "NAGA" di tab PROFIL jadi "ULAR".
 
-## Perubahan utama
-- **Pemilih game sistem Android** — tombol TAMBAH GAME DARI HP membuka pemilih aktivitas/aplikasi bawaan Android. Aplikasi yang dipilih langsung masuk ke daftar Game Space.
-- **Daftar game lebih ringkas** — daftar hanya menampilkan game pilihan pengguna; saklar pada tiap baris digunakan untuk menghapus game dari daftar.
-- **Pengelompokan otomatisasi** — pemulihan profil setelah restart dan Game Space otomatis disatukan dalam satu kartu OTOMATISASI, tetap dengan kontrol terpisah karena fungsinya berbeda.
-- **Animasi ular** — seluruh pemakaian DragonOrb diganti SnakeOrb. Video ular tanpa audio diputar berulang pada halaman utama, saat optimasi, dan splash screen. Indikator progres dan skor tetap tersedia.
-- **Aset video internal** — video dipotong menjadi rasio persegi dan disimpan di `res/raw/snake_loop.mp4` agar tidak membutuhkan koneksi internet atau file eksternal.
-- **Versi aplikasi** — versionCode 17, versionName 11.0.
+## Tambah game lewat sistem HP
+- Daftar panjang "PILIH GAME" beserta kolom cari dihapus. Gantinya **GAME SAYA**:
+  - **+ TAMBAH GAME** membuka pemilih aplikasi bawaan Android (`ACTION_PICK_ACTIVITY`). Bila ROM tidak punya pemilih itu, muncul dialog daftar aplikasi dari PackageManager.
+  - **DETEKSI OTOMATIS** menambah semua aplikasi yang ditandai sistem sebagai game.
+  - Tombol ✕ di tiap baris untuk menghapus. Karusel kosong juga bisa diketuk untuk menambah.
+- Nama dan ikon dibaca langsung dari PackageManager; game yang sudah di-uninstall dilewati.
 
-## Catatan kompatibilitas
-Pemilih sistem menggunakan `Intent.ACTION_PICK_ACTIVITY`. Jika ROM Android tidak menyediakan pemilih tersebut, aplikasi membuka dialog alternatif berisi aplikasi yang bisa dijalankan. Hasil pemilihan dapat berbeda menurut versi Android dan antarmuka vendor.
+## Fitur sama digabung
+- Tombol OPTIMIZE NOW dan ikon naga/ular dulu sama-sama memicu optimasi. Kini hanya tombol yang memicu; ular hanya menampilkan progres dan skor.
+- **BERSIHKAN CACHE** dihapus karena OPTIMIZE NOW sudah menjalankan trim cache (Junk Cleaner).
+- **Terapkan otomatis** dan **Game Space otomatis** digabung jadi satu saklar di Setelan.
+- Grid 6 kartu di tab GAME (RAM, suhu, baterai, ping, penyimpanan) menduplikasi tab MONITOR. Tersisa kartu FPS (khusus game terpilih); skor kesiapan tetap menampilkan RAM / suhu / disk.
+- Kartu status Game Space tidak lagi muncul bersama banner "izin dicabut" (isinya sama).
+- Kode mati dibuang: `toggleGs`, `gsSw`, `toggleAuto`, `pingOnce`, `cleanCache`, `filterGames`.
+
+## Teknis
+- `Games.resolve()` baru di `Util.kt`. versionCode 17, versionName 11.0.
+- Belum dikompilasi di sini (tidak ada kotlinc / jaringan). Build lewat GitHub Actions; bila ada error kompilasi, kirim lognya.
