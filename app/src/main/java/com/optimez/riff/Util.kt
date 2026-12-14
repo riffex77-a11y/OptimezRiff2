@@ -60,6 +60,11 @@ object Store {
 
     fun setGames(c: Context, s: Set<String>) = setStr(c, "games", s.joinToString(","))
 
+    fun favorites(c: Context): Set<String> =
+        str(c, "game_favorites").split(",").filter { it.isNotBlank() }.toSet()
+
+    fun setFavorites(c: Context, s: Set<String>) = setStr(c, "game_favorites", s.joinToString(","))
+
     fun hist(c: Context): List<String> =
         (p(c).getString("hist", "") ?: "").split("\n").filter { it.isNotBlank() }
 

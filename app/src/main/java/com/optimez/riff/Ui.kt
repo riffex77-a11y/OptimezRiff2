@@ -19,10 +19,10 @@ import kotlin.math.sin
 
 // Palet bersama untuk halaman-halaman baru (Monitor, Profil). Diisi dari MainActivity.
 object Pal {
-    var BG = Color.parseColor("#080B12")
-    var CARD = Color.parseColor("#111827")
-    var TILE = Color.parseColor("#182235")
-    var LINE = Color.parseColor("#29364B")
+    var BG = Color.parseColor("#090609")
+    var CARD = Color.parseColor("#171015")
+    var TILE = Color.parseColor("#24151C")
+    var LINE = Color.parseColor("#49202B")
     val DIM = Color.parseColor("#96999F")
     val SOFT = Color.parseColor("#C4C5C7")
     val GREEN = Color.parseColor("#3DDC97")
@@ -34,12 +34,12 @@ object Pal {
             BG = Color.parseColor("#000000")
             CARD = Color.parseColor("#080C14")
             TILE = Color.parseColor("#111B2B")
-            LINE = Color.parseColor("#1F2E43")
+            LINE = Color.parseColor("#351720")
         } else {
-            BG = Color.parseColor("#080B12")
-            CARD = Color.parseColor("#111827")
-            TILE = Color.parseColor("#182235")
-            LINE = Color.parseColor("#29364B")
+            BG = Color.parseColor("#090609")
+            CARD = Color.parseColor("#171015")
+            TILE = Color.parseColor("#24151C")
+            LINE = Color.parseColor("#49202B")
         }
     }
 

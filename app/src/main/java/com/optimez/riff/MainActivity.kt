@@ -27,6 +27,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -138,15 +139,21 @@ class MainActivity : Activity() {
     private var optimizing = false
     private var fpsBusy = false
     private var curTab = 0
+    private lateinit var gameSearch: EditText
+    private lateinit var favoriteFilter: TextView
+    private var favoritesOnly = false
 
     // v10 NOVA: monitor live, profil, profil per game, AMOLED, splash
     private var amoled = false
     private lateinit var monitor: MonitorPage
     private lateinit var player: PlayerPage
     private lateinit var singularity: SingularityPage
+    private lateinit var gamingTools: GameToolsPage
+    private lateinit var performancePage: PerformancePage
+    private lateinit var networkPage: NetworkPage
     private val gpViews = ArrayList<TextView>()
     private lateinit var gpDescTv: TextView
-    private val settingsIdx = 4
+    private val settingsIdx = 7
 
     // v6 personalization
     private lateinit var accentInfo: TextView
@@ -410,9 +417,15 @@ class MainActivity : Activity() {
         pages.add(buildGamePage())
         monitor = MonitorPage(this, RED)
         pages.add(monitor.view)
+        // V18 ROG overhaul: Performance Engine dan Network Center menjadi halaman inti.
+        performancePage = PerformancePage(this, RED) { applyProfile(it) }
+        pages.add(performancePage.view)
+        networkPage = NetworkPage(this, RED)
+        pages.add(networkPage.view)
         player = PlayerPage(this, RED)
         pages.add(player.view)
-        // V15: terminal shell dikeluarkan dari navigasi utama; fokus aplikasi adalah Game Space.
+        gamingTools = GameToolsPage(this, RED)
+        pages.add(gamingTools.view)
         singularity = SingularityPage(this, RED)
         pages.add(singularity.view)
         pages.add(buildSettingsPage())
@@ -425,7 +438,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(BG)
         }
-        val navs = listOf("▣" to "GAME", "↗" to "MONITOR", "★" to "PROFIL", "✧" to "DEVICE", "⚙" to "SETELAN")
+        val navs = listOf("▣" to "SPACE", "↗" to "MON", "ϟ" to "PERF", "⌁" to "NET", "★" to "SESI", "⚒" to "TOOLS", "✧" to "DEVICE", "⚙" to "SET")
         navs.forEachIndexed { i, n ->
             val col = LinearLayout(this)
             col.orientation = LinearLayout.VERTICAL
@@ -480,8 +493,9 @@ class MainActivity : Activity() {
         tabBars.forEachIndexed { k, b -> b.background = if (k == i) rr(RED, 0, 2) else null }
         if (i == 0) refreshPerms()
         if (::monitor.isInitialized) { if (i == 1) monitor.start() else monitor.stop() }
-        if (i == 2 && ::player.isInitialized) player.refresh()
-        if (::singularity.isInitialized) { if (i == 3) singularity.start() else singularity.stop() }
+        if (i == 2 && ::performancePage.isInitialized) performancePage.refresh()
+        if (i == 4 && ::player.isInitialized) player.refresh()
+        if (::singularity.isInitialized) { if (i == 6) singularity.start() else singularity.stop() }
         if (i == settingsIdx && ::motionSw.isInitialized) motionSw.isChecked = Store.bool(this, "motion", true)
     }
 
@@ -570,6 +584,37 @@ class MainActivity : Activity() {
         addRow.addView(btn("+ TAMBAH GAME", true) { pickGameSystem() }, lp(0, dp(44), 1.3f).apply { rightMargin = dp(4) })
         addRow.addView(btn("DETEKSI OTOMATIS", false) { detectGames() }, lp(0, dp(44), 1f).apply { leftMargin = dp(4) })
         gameBox.addView(addRow, lp(-1, -2).apply { bottomMargin = dp(10) })
+        val filterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        gameSearch = EditText(this).apply {
+            setSingleLine(true)
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setHintTextColor(DIM)
+            hint = "Cari game..."
+            background = rr(TILE, LINE, 12)
+            setPadding(dp(12), 0, dp(12), 0)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { renderGameList() }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        filterRow.addView(gameSearch, lp(0, dp(44), 1f).apply { rightMargin = dp(6) })
+        favoriteFilter = tv("★ FAVORIT", 10f, DIM, bold = true, mono = true).apply {
+            gravity = Gravity.CENTER
+            background = rr(TILE, LINE, 12)
+            setPadding(dp(12), 0, dp(12), 0)
+            setOnClickListener {
+                favoritesOnly = !favoritesOnly
+                setTextColor(if (favoritesOnly) RED else DIM)
+                renderGameList()
+            }
+        }
+        filterRow.addView(favoriteFilter, lp(-2, dp(44)))
+        gameBox.addView(filterRow, lp(-1, -2).apply { bottomMargin = dp(8) })
         listHolder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         listHolder.addView(tv("Memuat daftar game...", 12f, DIM).apply { setPadding(dp(4), dp(8), 0, 0) })
         gameBox.addView(listHolder, lp(-1, -2))
@@ -614,6 +659,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyProfile(i: Int) {
+        Store.setInt(this, "v18_engine_mode", when (i) { 3 -> 0; 1 -> 1; else -> 2 })
         Store.setInt(this, "prof", i)
         Store.setInt(this, "mode", profMode[i])
         Store.setInt(this, "hz", profHz[i])
@@ -690,29 +736,44 @@ class MainActivity : Activity() {
     }
 
     private fun updateCount() {
-        countTv.text = "${selGames.size} game. Tambah dari daftar aplikasi HP, hapus dengan tombol ✕."
+        countTv.text = "${selGames.size} game · ${Store.favorites(this).size} favorit. ★ untuk favorit, ✕ untuk hapus."
     }
 
     private fun fillGames(apps: List<AppItem>, icons: List<Drawable?>) {
         allApps = apps
         iconMap.clear()
-        apps.forEachIndexed { i, a -> iconMap[a.pkg] = icons[i] }
+        apps.forEachIndexed { i, a -> iconMap[a.pkg] = icons.getOrNull(i) }
+        renderGameList()
+        updateCount()
+        refreshCarousel()
+    }
+
+    private fun renderGameList() {
+        if (!::listHolder.isInitialized) return
         listHolder.removeAllViews()
-        if (apps.isEmpty()) {
-            listHolder.addView(tv("Belum ada game. Ketuk TAMBAH GAME untuk memilih dari aplikasi di HP-mu.", 12f, DIM)
-                .apply { setPadding(dp(4), dp(8), 0, dp(4)) })
+        val query = if (::gameSearch.isInitialized) gameSearch.text.toString().trim() else ""
+        val favorites = Store.favorites(this)
+        val filtered = allApps.filter { a ->
+            (query.isEmpty() || a.name.contains(query, true) || a.pkg.contains(query, true)) &&
+                (!favoritesOnly || a.pkg in favorites)
+        }.sortedWith(compareByDescending<AppItem> { it.pkg in favorites }.thenBy { it.name.lowercase(Locale.getDefault()) })
+        if (filtered.isEmpty()) {
+            val message = when {
+                allApps.isEmpty() -> "Belum ada game. Ketuk TAMBAH GAME untuk memilih aplikasi."
+                favoritesOnly -> "Belum ada game favorit. Tekan ★ pada game untuk menambah favorit."
+                else -> "Game tidak ditemukan. Coba kata kunci lain."
+            }
+            listHolder.addView(tv(message, 12f, DIM).apply { setPadding(dp(4), dp(8), 0, dp(4)) })
         } else {
             val c = card()
-            apps.forEachIndexed { i, a ->
-                c.addView(gameRow(a, icons[i]), lp(-1, -2).apply {
+            filtered.forEach { a ->
+                c.addView(gameRow(a, iconMap[a.pkg]), lp(-1, -2).apply {
                     topMargin = dp(5); bottomMargin = dp(5)
                     leftMargin = dp(6); rightMargin = dp(6)
                 })
             }
             listHolder.addView(c, lp(-1, -2))
         }
-        updateCount()
-        refreshCarousel()
     }
 
     private fun gameRow(a: AppItem, icon: Drawable?): View {
@@ -733,6 +794,20 @@ class MainActivity : Activity() {
         pk.maxLines = 1; pk.ellipsize = TextUtils.TruncateAt.END
         col.addView(nm); col.addView(pk)
         r.addView(col, lp(0, -2, 1f))
+        val star = tv(if (a.pkg in Store.favorites(this)) "★" else "☆", 20f,
+            if (a.pkg in Store.favorites(this)) RED else DIM, bold = true).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Favorit ${a.name}"
+            setOnClickListener {
+                fx(it)
+                val current = Store.favorites(this@MainActivity).toMutableSet()
+                if (!current.add(a.pkg)) current.remove(a.pkg)
+                Store.setFavorites(this@MainActivity, current)
+                updateCount()
+                renderGameList()
+            }
+        }
+        r.addView(star, lp(dp(40), dp(44)))
         val x = tv("✕", 16f, DIM, bold = true).apply {
             gravity = Gravity.CENTER
             setOnClickListener { fx(it); removeGame(a.pkg) }
@@ -744,6 +819,7 @@ class MainActivity : Activity() {
     private fun removeGame(pkg: String) {
         selGames.remove(pkg)
         Store.setGames(this, selGames)
+        Store.setFavorites(this, Store.favorites(this) - pkg)
         val left = allApps.filter { it.pkg != pkg }
         fillGames(left, left.map { iconMap[it.pkg] })
     }
@@ -1605,7 +1681,7 @@ class MainActivity : Activity() {
         5 -> Color.parseColor("#2FC7E6")
         6 -> Color.parseColor("#F25C9B")
         7 -> Color.parseColor("#E8C547")
-        else -> Color.parseColor("#FF365D")
+        else -> Color.parseColor("#FF2438")
     }
 
     // Laporan diagnostik hanya memuat spesifikasi umum dan status fitur; tidak mengumpulkan data pribadi.
@@ -1618,7 +1694,7 @@ class MainActivity : Activity() {
         val batteryPct = if (level >= 0 && scale > 0) (level * 100 / scale) else -1
         val total = Act.totalMb(this)
         val free = Act.freeMb(this)
-        val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "15.0" } catch (_: Throwable) { "15.0" }
+        val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "18.0" } catch (_: Throwable) { "18.0" }
         return buildString {
             appendLine("OPTIMEZ RIFF — LAPORAN DIAGNOSTIK")
             appendLine("Versi aplikasi: $version")
@@ -1750,8 +1826,8 @@ class MainActivity : Activity() {
 
         body.addView(sectionHead("TENTANG"))
         val about = card().apply { setPadding(dp(16), dp(15), dp(16), dp(15)) }
-        about.addView(tv("OPTIMEZ RIFF  ·  V15.0 GAME SPACE EVOLUTION", 12f, Color.WHITE, bold = true, mono = true))
-        about.addView(tv("Gaming hub dengan profil per game, overlay, monitor perangkat, dan kontrol sesi.", 11f, DIM).apply {
+        about.addView(tv("OPTIMEZ RIFF  ·  V18.0 ROG GAMING ECOSYSTEM", 12f, Color.WHITE, bold = true, mono = true))
+        about.addView(tv("ROG-inspired gaming hub dengan profil per game, floating control center, monitor, dan gaming toolbox.", 11f, DIM).apply {
             setPadding(0, dp(7), 0, 0)
         })
         about.addView(tv("Warna aksen dan preferensi disimpan di perangkat.", 10f, DIM).apply {
@@ -1775,7 +1851,7 @@ class MainActivity : Activity() {
         val orb = SnakeOrb(this, RED)
         col.addView(orb, lp(dp(230), dp(230)))
         col.addView(tv("RIFFEX7", 28f, Color.WHITE, bold = true, spacing = 0.3f).apply { gravity = Gravity.CENTER })
-        col.addView(tv("GAME SPACE EVOLUTION  ·  V15", 11f, RED, bold = true, mono = true, spacing = 0.3f).apply {
+        col.addView(tv("ROG GAMING ECOSYSTEM  ·  V18", 11f, RED, bold = true, mono = true, spacing = 0.3f).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
         })
@@ -1810,7 +1886,7 @@ class MainActivity : Activity() {
         handler.post(permTick)
         if (curTab == 0) { handler.removeCallbacks(homeTick); handler.post(homeTick) }
         if (curTab == 1 && ::monitor.isInitialized) monitor.start()
-        if (curTab == 3 && ::singularity.isInitialized) singularity.start()
+        if (curTab == 6 && ::singularity.isInitialized) singularity.start()
         renderHist()
         if (GS.setupDone(this) && GS.enabled(this)) GS.ensure(this)
     }
